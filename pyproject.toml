@@ -5,6 +5,8 @@ description = "Turn supplier datasheets into reviewed Shopware product data."
 requires-python = ">=3.12"
 dependencies = [
     "httpx",
+    "pdfplumber",
+    "pydantic>=2",
     "pyyaml",
 ]
 
@@ -19,7 +21,7 @@ requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
-include = ["shopware*"]
+include = ["core*", "extraction*", "ingest*", "shopware*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
