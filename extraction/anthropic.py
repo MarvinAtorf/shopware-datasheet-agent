@@ -68,7 +68,8 @@ class AnthropicClient:
                     "input_schema": input_schema,
                 }
             ],
-            "tool_choice": {"type": "tool", "name": TOOL_NAME},
+            # Sonnet 5.5 returns HTTP 400 when tool_choice forces this tool.
+            "tool_choice": {"type": "auto"},
             "output_config": {"effort": "low"},
             "messages": [
                 {"role": "user", "content": build_prompt(schema, source_text)},
