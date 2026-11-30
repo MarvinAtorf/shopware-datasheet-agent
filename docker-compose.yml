@@ -1,0 +1,11 @@
+services:
+  shopware:
+    image: dockware/shopware:6.7.16.2
+    platform: linux/arm64
+    ports:
+      - "8080:80"
+    volumes:
+      - shopware-mysql:/var/lib/mysql
+
+volumes:
+  shopware-mysql:
