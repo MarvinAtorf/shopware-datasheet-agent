@@ -61,9 +61,14 @@ def _extract_one(client: AnthropicClient, pdf_path: Path, category: str) -> None
         result = extract_datasheet(pdf_path, SCHEMA_PATH, client)
     except (ExtractionError, IngestError, SchemaError, OSError) as exc:
         raise type(exc)(f"{pdf_path.name}: {exc}") from exc
+    usage = result.usage
     print(pdf_path.name)
-    print(result.model_dump_json(indent=2))
+    print(result.extraction.model_dump_json(indent=2))
     print(f"valid: {category}")
+    print(f"model: {usage.model}")
+    print(f"input_tokens: {usage.input_tokens}")
+    print(f"output_tokens: {usage.output_tokens}")
+    print(f"duration_seconds: {usage.duration_seconds:.3f}")
     print()
 
 

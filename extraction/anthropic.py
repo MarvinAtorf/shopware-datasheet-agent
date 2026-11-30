@@ -1,12 +1,14 @@
 """Anthropic Messages API client for schema-constrained extraction."""
 
 import json
+import time
 from typing import Any
 
 import httpx
 from pydantic import BaseModel, ValidationError
 
 from extraction.prompt import build_prompt
+from extraction.result import ExtractionResult, ExtractionUsage
 from extraction.tool_schema import tool_input_schema
 
 API_URL = "https://api.anthropic.com/v1/messages"
@@ -49,8 +51,8 @@ class AnthropicClient:
         schema: dict[str, Any],
         source_text: str,
         model_cls: type[BaseModel],
-    ) -> BaseModel:
-        """Return one validated extraction for the datasheet text."""
+    ) -> ExtractionResult:
+        """Return one validated extraction and the usage of this call."""
         try:
             input_schema = tool_input_schema(schema)
         except ValueError as exc:
@@ -72,14 +74,20 @@ class AnthropicClient:
                 {"role": "user", "content": build_prompt(schema, source_text)},
             ],
         }
+        started = time.perf_counter()
         body = self._post(payload)
+        duration = time.perf_counter() - started
         tool_input = _tool_input(body)
         try:
-            return model_cls.model_validate(tool_input)
+            extraction = model_cls.model_validate(tool_input)
         except ValidationError as exc:
             raise ExtractionError(
                 f"Anthropic tool call did not match the schema: {exc}"
             ) from exc
+        return ExtractionResult(
+            extraction=extraction,
+            usage=_usage(body, self.model, duration),
+        )
 
     def _post(self, payload: dict[str, Any]) -> dict[str, Any]:
         try:
@@ -106,6 +114,28 @@ class AnthropicClient:
         if not isinstance(body, dict):
             raise ExtractionError("Anthropic response was not an object.")
         return body
+
+
+def _usage(body: dict[str, Any], fallback_model: str, duration: float) -> ExtractionUsage:
+    usage = body.get("usage")
+    if not isinstance(usage, dict):
+        raise ExtractionError("Anthropic response did not include usage.")
+    model = body.get("model")
+    if not isinstance(model, str) or not model.strip():
+        model = fallback_model
+    return ExtractionUsage(
+        model=model,
+        input_tokens=_token_count(usage, "input_tokens"),
+        output_tokens=_token_count(usage, "output_tokens"),
+        duration_seconds=duration,
+    )
+
+
+def _token_count(usage: dict[str, Any], key: str) -> int:
+    value = usage.get(key)
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ExtractionError(f"Anthropic response did not include {key}.")
+    return value
 
 
 def _tool_input(payload: dict[str, Any]) -> dict[str, Any]:

@@ -202,6 +202,8 @@ def test_end_to_end_with_mocked_llm(tmp_path: Path) -> None:
         return_value=httpx.Response(
             200,
             json={
+                "model": DEFAULT_MODEL,
+                "usage": {"input_tokens": 120, "output_tokens": 40},
                 "content": [
                     {
                         "type": "tool_use",
@@ -209,7 +211,7 @@ def test_end_to_end_with_mocked_llm(tmp_path: Path) -> None:
                         "name": "record_product_data",
                         "input": _record(),
                     }
-                ]
+                ],
             },
         )
     )
@@ -231,9 +233,13 @@ def test_end_to_end_with_mocked_llm(tmp_path: Path) -> None:
     assert "weight_grams" in body["tools"][0]["input_schema"]["properties"]
     assert "power_watts" not in json.dumps(body)
     assert "Manufacturer: Acme. Weight: 100 g." in body["messages"][0]["content"]
-    assert result.weight_grams.value == 100
-    assert result.manufacturer.value == "Acme"
-    assert result.model_name.value is None
+    assert result.extraction.weight_grams.value == 100
+    assert result.extraction.manufacturer.value == "Acme"
+    assert result.extraction.model_name.value is None
+    assert result.usage.model == DEFAULT_MODEL
+    assert result.usage.input_tokens == 120
+    assert result.usage.output_tokens == 40
+    assert result.usage.duration_seconds >= 0
 
 
 @respx.mock
@@ -251,3 +257,27 @@ def test_missing_tool_call_raises(tmp_path: Path) -> None:
     with AnthropicClient("test-key") as client:
         with pytest.raises(ExtractionError, match="record_product_data"):
             extract_datasheet(pdf_path, schema_path, client)
+
+
+@respx.mock
+def test_missing_usage_raises(tmp_path: Path) -> None:
+    schema = load_category_schema(_write_schema(tmp_path / "widget.yaml"))
+    model = build_extraction_model(schema)
+    respx.post(API_URL).mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "content": [
+                    {
+                        "type": "tool_use",
+                        "name": "record_product_data",
+                        "input": _record(),
+                    }
+                ]
+            },
+        )
+    )
+
+    with AnthropicClient("test-key") as client:
+        with pytest.raises(ExtractionError, match="usage"):
+            client.extract(schema, "Manufacturer: Acme.", model)

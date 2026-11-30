@@ -105,7 +105,8 @@ uv run python scripts/m2_verify.py
 ```
 
 The script exits 0 and prints one validated JSON object per PDF, then
-`valid: coffee_machine`. Each object has six fields (`power_watts`,
-`water_tank_liters`, `has_grinder`, `manufacturer`, `model_name`,
-`description`) with `value`, `evidence`, and `confidence`. A missing file,
-a missing API key, or an invalid model response exits 1 and names the file.
+`valid: coffee_machine`, then the model, input tokens, output tokens, and
+duration. Each object has the category fields plus `manufacturer`,
+`model_name`, and `description`, and each field has `value`, `evidence`,
+and `confidence`. A missing file, a missing API key, or an invalid model
+response exits 1 and names the file.

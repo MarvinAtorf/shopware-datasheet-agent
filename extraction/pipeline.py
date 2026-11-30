@@ -2,11 +2,10 @@
 
 from pathlib import Path
 
-from pydantic import BaseModel
-
 from core.models import build_extraction_model
 from core.schema import load_category_schema
 from extraction.anthropic import AnthropicClient
+from extraction.result import ExtractionResult
 from ingest.pdf import extract_text
 
 
@@ -14,8 +13,8 @@ def extract_datasheet(
     pdf_path: Path,
     schema_path: Path,
     client: AnthropicClient,
-) -> BaseModel:
-    """Return a validated extraction for one datasheet and category schema."""
+) -> ExtractionResult:
+    """Return a validated extraction and its usage for one datasheet."""
     schema = load_category_schema(schema_path)
     source_text = extract_text(pdf_path)
     model = build_extraction_model(schema)
