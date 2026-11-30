@@ -224,7 +224,7 @@ def test_end_to_end_with_mocked_llm(tmp_path: Path) -> None:
     assert request.headers["x-api-key"] == "test-key"
     assert request.headers["anthropic-version"] == "2023-06-01"
     assert body["model"] == DEFAULT_MODEL
-    assert body["tool_choice"] == {"type": "auto"}
+    assert body["tool_choice"] == {"type": "tool", "name": "record_product_data"}
     assert body["output_config"] == {"effort": "low"}
     assert "temperature" not in body
     assert "thinking" not in body

@@ -68,7 +68,7 @@ class AnthropicClient:
                     "input_schema": input_schema,
                 }
             ],
-            "tool_choice": {"type": "auto"},
+            "tool_choice": {"type": "tool", "name": TOOL_NAME},
             "output_config": {"effort": "low"},
             "messages": [
                 {"role": "user", "content": build_prompt(schema, source_text)},
