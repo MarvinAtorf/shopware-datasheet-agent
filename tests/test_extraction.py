@@ -1,6 +1,7 @@
 """Tests for dynamic models, prompts, PDF text, and mocked extraction."""
 
 import json
+import os
 from pathlib import Path
 
 import httpx
@@ -224,7 +225,7 @@ def test_end_to_end_with_mocked_llm(tmp_path: Path) -> None:
     assert request.headers["x-api-key"] == "test-key"
     assert request.headers["anthropic-version"] == "2023-06-01"
     assert body["model"] == DEFAULT_MODEL
-    assert body["tool_choice"] == {"type": "tool", "name": "record_product_data"}
+    assert body["tool_choice"] == {"type": "auto"}
     assert body["output_config"] == {"effort": "low"}
     assert "temperature" not in body
     assert "thinking" not in body
@@ -281,3 +282,21 @@ def test_missing_usage_raises(tmp_path: Path) -> None:
     with AnthropicClient("test-key") as client:
         with pytest.raises(ExtractionError, match="usage"):
             client.extract(schema, "Manufacturer: Acme.", model)
+
+
+@pytest.mark.live
+def test_live_smoke_extracts_inline_datasheet(tmp_path: Path) -> None:
+    api_key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
+    if not api_key:
+        pytest.skip("ANTHROPIC_API_KEY is not set")
+    schema = load_category_schema(_write_schema(tmp_path / "widget.yaml"))
+    model = build_extraction_model(schema)
+    source = "Manufacturer: Acme. Model: W1. Weight: 100 g."
+
+    with AnthropicClient(api_key) as client:
+        result = client.extract(schema, source, model)
+
+    assert result.extraction.manufacturer.value == "Acme"
+    assert result.extraction.weight_grams.value == 100
+    assert result.usage.input_tokens > 0
+    assert result.usage.output_tokens > 0
