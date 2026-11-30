@@ -3,6 +3,7 @@
 Clickable prototype that turns supplier datasheet PDFs into reviewed product
 data in a local Shopware 6 shop. Milestone M1 is the Shopware container and
 Admin API client. Milestone M2 extracts structured fields from a datasheet PDF.
+Milestone M3 checks each field's evidence and converts units.
 
 ## Requirements
 
@@ -111,3 +112,26 @@ duration. Each object has the category fields plus `manufacturer`,
 `model_name`, and `description`, and each field has `value`, `evidence`,
 and `confidence`. A missing file, a missing API key, or an invalid model
 response exits 1 and names the file.
+
+## Verify M3
+
+Unit tests cover evidence normalization, ambiguous numbers, dimension
+chains, unit conversion, and field status. They do not need an API key:
+
+```bash
+uv run pytest
+```
+
+The live check extracts the three sample PDFs and prints each field's
+status and rounding flag. It reads `ANTHROPIC_API_KEY` from `.env`.
+Download the PDFs listed under Verify M2 first.
+
+```bash
+uv run python scripts/m3_verify.py
+```
+
+The script exits 0 and, for each PDF, prints one line per field with
+`status`, `rounding_flag`, and `value`. A field that is not `supported`
+also prints its `evidence` quote. Then it prints `valid: coffee_machine`
+and the token counts. A missing file, a missing API key, or an invalid
+model response exits 1 and names the file.

@@ -33,6 +33,11 @@ fields:
 
     assert names == ["weight_grams", "manufacturer", "model_name", "description"]
     assert names.count("manufacturer") == 1
+    model_name = schema["fields"][-2]
+    assert model_name["name"] == "model_name"
+    assert model_name["description"] == (
+        "Model name exactly as printed, without the manufacturer name"
+    )
     assert schema["fields"][-1]["description"].startswith("Product description")
 
 

@@ -251,7 +251,33 @@ Day 4
   accepted after a manual edit.
 - Unit coercion: convert to the schema unit, then round half up
   for int. If rounding changes the value by more than 2 %, flag
-  the field in the UI.
+  the field in the UI. rounding_flag is separate from field status.
+- Field status is exactly one of supported, unsupported,
+  inconsistent, unverified, generated, or missing. A null value
+  is missing, including a null description. description with a
+  value is generated and is exempt from the evidence check.
+  Otherwise the normalized quote must be a contiguous substring
+  of the normalized source, or the field is unsupported. A
+  supported numeric quote is parsed next. A number with exactly
+  one separator and exactly three digits after it yields both
+  readings, so "1,450" and "1.450" are each 1.45 and 1450. A
+  unit after the last number of a chain joined by "x" or "×"
+  applies to every number in that chain. Each reading is
+  converted to the schema unit. A number with no unit is read
+  as the schema unit. A number whose unit is outside that
+  dimension is ignored, so "230 V, 1450 W" on a watt field uses
+  1450 W. Any converted reading within ±2 % of the extracted
+  value makes the field supported. If readings exist and none
+  match, the field is inconsistent. If no number in the schema
+  dimension can be parsed, the status is unverified, not an
+  error. A run of dots before a number is a leader, not part of
+  the number. A unit in parentheses directly before a colon
+  applies to the bare numbers after that colon, until the next
+  label of the same form. A number that already has a unit keeps
+  that unit.
+- Known limitation: a value matching any number in the quote
+  counts as supported, so swapped dimensions are not detected
+  here. Gold labels in M5 catch that.
 - Product picker: Admin API search by product number or name;
   the user selects one existing product.
 - Shopware image: pinned image tag that publishes linux/arm64,
@@ -260,10 +286,13 @@ Day 4
 - The integration is created manually in the Shopware admin;
   the steps are documented in the README.
 - The M1 script lists existing products; the user sets one
-  product number in SHOPWARE_DEMO_PRODUCT_NUMBER.
+  product number in SHOPWARE_DEMO_PRODUCT_NUMBER. That variable
+  is optional.
 - .env variables: ANTHROPIC_API_KEY, SHOPWARE_URL,
   SHOPWARE_ACCESS_KEY_ID, SHOPWARE_SECRET_ACCESS_KEY,
-  SHOPWARE_DEMO_PRODUCT_NUMBER
+  SHOPWARE_DEMO_PRODUCT_NUMBER. The demo product number is
+  optional and is read only by scripts/m1_verify.py.
+  Application code must never read it.
 - PDF text extraction: pdfplumber. Compared with PyMuPDF on the
   three M2 samples (Siemens EQ500 TP553G07, Philips EP2230/10,
   Yunio X90). Both kept rated power, water-tank capacity, and
