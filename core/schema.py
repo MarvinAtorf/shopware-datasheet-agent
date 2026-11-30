@@ -10,7 +10,7 @@ from typing import Any
 import yaml
 
 SCHEMA_TYPES = ("bool", "float", "int", "str")
-SUPPORTED_UNITS = ("mm", "cm", "m", "g", "kg", "ml", "l", "W", "kW")
+SUPPORTED_UNITS = ("mm", "cm", "m", "g", "kg", "ml", "l", "W", "kW", "bar")
 
 # Appended to every category. description is generated text, not a measured attribute.
 COMMON_FIELDS = (

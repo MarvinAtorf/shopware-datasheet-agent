@@ -54,8 +54,8 @@ fields:
 
 Supported types: `str`, `int`, `float`, `bool`.
 Supported units for conversion: length (mm, cm, m), mass (g, kg),
-volume (ml, l), power (W, kW). Values are normalized to the unit
-defined in the schema.
+volume (ml, l), power (W, kW), pressure (bar). Values are normalized
+to the unit defined in the schema.
 
 The Pydantic model, the extraction prompt, and the Shopware mapping
 are generated from the schema at runtime.

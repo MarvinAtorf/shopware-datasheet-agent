@@ -52,6 +52,25 @@ def test_coffee_machine_schema_includes_common_fields() -> None:
     assert schema["fields"][1]["unit"] == "l"
 
 
+def test_bar_is_a_supported_unit(tmp_path: Path) -> None:
+    schema = load_category_schema(
+        _write_schema(
+            tmp_path / "pump.yaml",
+            """
+category: pump
+label: Pump
+fields:
+  - name: pump_pressure_bar
+    type: float
+    unit: bar
+    description: Pump pressure
+""",
+        )
+    )
+
+    assert schema["fields"][0]["unit"] == "bar"
+
+
 def test_unknown_unit_raises_a_clear_error(tmp_path: Path) -> None:
     path = _write_schema(
         tmp_path / "bad.yaml",
