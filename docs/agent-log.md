@@ -36,3 +36,19 @@ code check found the forced choice. It was reverted to auto.
 
 The first live test run was skipped, not passed, because pytest does not
 read `.env`. The run that called the API used `uv run --env-file .env`.
+
+## M3
+
+Times are Europe/Berlin on 2026-11-30.
+
+- 19:59 — M3 plan approved with five changes: both readings for a
+  three-digit separator, dimension chains, `scripts/m3_verify.py`,
+  the demo product number stays out of application code, and swapped
+  dimensions are a known limitation.
+- 20:08 — implementation started.
+- 20:10 — `uv run pytest`: 70 passed, 1 live test deselected.
+
+Verify with `uv run pytest`. The live check is
+`uv run python scripts/m3_verify.py`. It reads `ANTHROPIC_API_KEY`
+from `.env` and prints `status` and `rounding_flag` for each field.
+It does not read `SHOPWARE_DEMO_PRODUCT_NUMBER`.
