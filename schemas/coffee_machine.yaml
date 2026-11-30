@@ -1,0 +1,14 @@
+category: coffee_machine
+label: Kaffeemaschine
+fields:
+  - name: power_watts
+    type: int
+    unit: W
+    description: Rated power consumption
+  - name: water_tank_liters
+    type: float
+    unit: l
+    description: Water tank capacity
+  - name: has_grinder
+    type: bool
+    description: Built-in coffee grinder
