@@ -29,3 +29,10 @@ result summary after that output was already visible.
 The EQ500 name and the BSH host were treated as proof of the Bosch
 brand. The sheet itself was not checked. The review renamed the sample
 reference to `siemens_eq500_tp553g07.pdf`.
+
+Forced tool choice was added after a review suggestion, although Cursor
+had warned that Sonnet 5.5 rejects it. The mocked tests passed. A manual
+code check found the forced choice. It was reverted to auto.
+
+The first live test run was skipped, not passed, because pytest does not
+read `.env`. The run that called the API used `uv run --env-file .env`.

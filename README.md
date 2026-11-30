@@ -81,6 +81,12 @@ Unit tests do not need an API key or the sample PDFs:
 uv run pytest
 ```
 
+The live smoke test calls Claude with a short inline datasheet. The command reads `ANTHROPIC_API_KEY` from `.env`. Without that key the test is skipped:
+
+```bash
+uv run --env-file .env pytest -m live
+```
+
 The live check calls Claude for three manufacturer datasheets. Put
 `ANTHROPIC_API_KEY` in `.env`, then download the PDFs listed in
 [evals/coffee_machine/sources.md](evals/coffee_machine/sources.md):
