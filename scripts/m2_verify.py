@@ -17,7 +17,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 SCHEMA_PATH = REPO_ROOT / "schemas" / "coffee_machine.yaml"
 PDF_DIR = REPO_ROOT / "evals" / "coffee_machine" / "pdfs"
 SAMPLE_PDFS = (
-    PDF_DIR / "bosch_eq500_tp553g07.pdf",
+    PDF_DIR / "siemens_eq500_tp553g07.pdf",
     PDF_DIR / "philips_ep2230.pdf",
     PDF_DIR / "yunio_x90.pdf",
 )

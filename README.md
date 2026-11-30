@@ -92,7 +92,7 @@ The live check calls Claude for three manufacturer datasheets. Put
 
 ```bash
 mkdir -p evals/coffee_machine/pdfs
-curl -L -o evals/coffee_machine/pdfs/bosch_eq500_tp553g07.pdf \
+curl -L -o evals/coffee_machine/pdfs/siemens_eq500_tp553g07.pdf \
   https://media3.bsh-group.com/Documents/specsheet/en-GB/TP553G07.pdf
 curl -L -o evals/coffee_machine/pdfs/philips_ep2230.pdf \
   https://www.documents.philips.com/assets/20231113/eda4b51991d04ec295f0b0b90110c91f.pdf
