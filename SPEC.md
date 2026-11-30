@@ -1,0 +1,226 @@
+# SPEC – shopware-datasheet-agent
+
+## 1. Goal
+A clickable prototype that turns supplier datasheets (PDF) into reviewed
+product data in a Shopware 6 shop. An LLM extracts structured attributes
+based on a configurable category schema, a human reviews and approves
+them, and only approved data is written to Shopware via the Admin API.
+
+The system is category-agnostic: adding a product category means adding
+one schema file, not writing code.
+
+Timebox: 3 working days.
+
+## 2. Non-goals
+- No authentication / multi-user support
+- No product creation – only updating existing products
+- No image extraction from PDFs
+- No automatic category detection – the user selects the category
+- No production deployment
+
+## 3. User flow
+1. User selects an existing Shopware product and a category schema,
+   then uploads a datasheet PDF.
+2. System extracts text and runs LLM extraction against the schema.
+3. Review page shows each field with: proposed value, current Shopware
+   value, and the source quote from the PDF (evidence).
+4. User edits, accepts, or rejects each field.
+5. User clicks "Approve" → system writes accepted fields to Shopware.
+6. Every run is logged (model, category, tokens, cost, duration,
+   decisions).
+
+## 4. Data model
+
+### 4.1 Category schemas
+Each category is defined in `schemas/<category>.yaml`:
+
+```yaml
+category: coffee_machine
+label: Kaffeemaschine
+fields:
+  - name: power_watts
+    type: int
+    unit: W
+    description: Rated power consumption
+  - name: water_tank_liters
+    type: float
+    unit: l
+    description: Water tank capacity
+  - name: has_grinder
+    type: bool
+    description: Built-in coffee grinder
+```
+
+Supported types: `str`, `int`, `float`, `bool`.
+Supported units for conversion: length (mm, cm, m), mass (g, kg),
+volume (ml, l), power (W, kW). Values are normalized to the unit
+defined in the schema.
+
+The Pydantic model, the extraction prompt, and the Shopware mapping
+are generated from the schema at runtime.
+
+### 4.2 Common fields
+Every category additionally gets:
+- `manufacturer` (str)
+- `model_name` (str)
+- `description` (str, 2–3 sentences, generated)
+
+### 4.3 Extracted field structure
+Every extracted field carries:
+- `value` (or `null` if not found – never guess)
+- `evidence`: verbatim quote from the PDF supporting the value
+- `confidence`: low / medium / high
+
+Rule: a value without evidence found in the source text is flagged as
+"unsupported" in the UI and cannot be approved without manual edit.
+
+### 4.4 Categories in scope
+- `coffee_machine` – primary category, full gold set
+- `monitor` – stretch goal, proves the schema approach generalizes
+
+## 5. Architecture
+- Python 3.12, dependencies managed with uv
+- FastAPI, Pydantic v2 (dynamic models via `create_model`), PyYAML
+- UI: server-rendered Jinja2 templates + HTMX (no SPA)
+- Storage: SQLite (runs, field decisions, cost log)
+- PDF text: pdfplumber
+- LLM: provider-agnostic client interface with two implementations:
+  - Anthropic API with structured output (tool use) – default,
+    used in M2–M4
+  - Ollama (local, OpenAI-compatible endpoint) with
+    `qwen3:8b` – added in M5 for the model comparison; thinking
+    mode disabled for extraction; structured output via tool calling,
+    fallback to JSON mode with Pydantic validation
+- Shopware 6: local instance via Docker, must run natively on arm64
+  (Apple Silicon); Admin API with integration credentials
+  (OAuth client_credentials)
+- Mapping: schema fields → product custom fields (one custom field
+  set per category, `custom_<category>_<field>`), description →
+  product description
+
+Modules:
+- `schemas/` – category YAML files
+- `core/` – schema loader, dynamic model builder, unit conversion
+- `ingest/` – PDF to text
+- `extraction/` – prompt builder, LLM client interface, Anthropic
+  client, Ollama client, evidence check
+- `shopware/` – API client (auth, read product, patch product,
+  create custom field set from schema if missing)
+- `review/` – FastAPI routes + templates
+- `evals/` – gold sets, runner, review file, report
+
+## 6. Quality & evals
+
+### 6.1 Setup
+- Gold sets per category in `evals/<category>/gold/*.json`
+  - `coffee_machine`: 10–15 real manufacturer datasheets
+  - `monitor` (stretch): 5 datasheets
+- Arms: each model + prompt combination is one arm
+  - `sonnet` – Claude Sonnet, zero-shot (baseline)
+  - `haiku` – Claude Haiku, zero-shot
+  - `haiku-fewshot` – Claude Haiku with one worked example in the
+    prompt
+  - `qwen3-8b-local` – qwen3:8b via Ollama on the local machine,
+    zero-shot, thinking disabled (data never leaves the machine)
+- Each arm runs every document 3 times (self-consistency)
+- Evals do not need Shopware; stop the Shopware container during
+  local model runs to free memory
+
+### 6.2 Gold labelling
+- Gold templates are pre-filled with baseline output – this is NOT
+  ground truth. Every field is checked against the PDF, corrected,
+  then marked `reviewed: true`.
+- Fields that cannot be determined go into `uncertain_fields` and
+  are excluded from scoring.
+- Labelling conventions are written down in
+  `evals/<category>/CONVENTIONS.md` before labelling starts
+  (e.g. rated vs. max power, dimensions with or without handles).
+- Templates where arms disagree are reviewed last and most carefully.
+- The few-shot example document is excluded from the gold set.
+
+### 6.3 Gates (each arm vs. baseline)
+- Gate 1 – Schema: parse rate of valid structured output
+- Gate 2 – Quality: field accuracy vs. gold
+  - exact match for strings/bools (normalized)
+  - numeric match within ±2 % tolerance
+  - null correctness (field truly absent → must be null)
+  - hallucination rate: values whose evidence is not in the source
+- Gate 3 – Cost: cost per document at p50 AND p95 vs. baseline.
+  The local arm has no API cost; report it as 0 € marginal cost
+  and state clearly that hardware and energy are not included.
+- Gate 4 – Stability: self-consistency across the 3 runs
+
+### 6.4 Review & report
+- Every disagreement with gold is classified in a review file as
+  `correct`, `regression`, or `tie` (different but factually right)
+- `evals/report.md` contains: gate results per arm, Pareto table
+  (quality vs. cost, latency p50/p95), price source per arm,
+  hardware used for the local arm (MacBook Air M4, 16 GB)
+- No winner is declared before gold labels are complete
+
+## 7. Testing
+- Unit tests: schema loading and validation, dynamic model building,
+  unit conversion, normalization, evidence check, mapping
+- Invalid schema files must fail with a clear error message
+- Shopware client tested against mocked HTTP (respx)
+- One end-to-end test with a fixture PDF and mocked LLM response
+- `pytest` must pass before each milestone is considered done
+
+## 8. Milestones (each ends with a verifiable result)
+Day 1
+- M1: Shopware via Docker running, integration created, client can
+  read and patch one product and create a custom field set from a
+  schema (test script proves it)
+- M2: Schema loader + dynamic model; PDF → text → LLM extraction
+  returns a valid object for 3 sample coffee machine PDFs
+
+Day 2
+- M3: Evidence check + unit conversion with unit tests
+- M4: Review UI: select category, show fields, edit/accept/reject,
+  approve writes to Shopware
+
+Day 3
+- M5: Ollama client + gold set with CONVENTIONS.md + eval runner
+  (3 runs per arm) + review file + report with all four gates
+- M6: README with setup, demo GIF, eval results, and
+  "Where the agent was wrong" section
+- Stretch: `monitor` schema + 5-document gold set, run with the
+  best arm from M5, results added to the report
+
+## 9. Working rules for the coding agent
+- Implement one milestone at a time; do not start the next one
+  unprompted
+- Before writing code: list the plan and all files to create or
+  change, then wait for approval
+- Never hardcode category-specific fields in code – everything
+  category-specific comes from `schemas/`
+- Never write to Shopware outside the approve endpoint
+- No new dependencies without listing them in the plan first
+- All code comments and docstrings in English
+- Secrets (API keys, Shopware credentials) only via `.env`, never
+  committed; provide `.env.example`
+- Commits follow Conventional Commits:
+  `<type>(<scope>): <summary>`, types feat, fix, test, docs,
+  refactor, chore, eval; propose the message, never commit without
+  approval
+- After each milestone: list changed files and how to verify
+
+## 10. Decisions
+- Category-agnostic design via YAML schemas; only one category is
+  fully evaluated within the timebox, a second one is a stretch goal
+  to prove generalization.
+- Datasheets: real, publicly available manufacturer PDFs. Messy
+  layouts are intended – they make the evals meaningful. Only PDFs
+  are stored in the repo whose license allows it; otherwise store
+  download links in `evals/<category>/sources.md`.
+- Attributes are stored as custom fields, not properties: faster to
+  implement and sufficient for the prototype. Properties (filterable
+  in the storefront) are a documented follow-up, not part of scope.
+- LLM providers: Anthropic as default for development; a local
+  model via Ollama is added only for the comparison, to evaluate an
+  on-premise option for clients whose data must not leave their
+  infrastructure. Hosted EU providers are a documented follow-up,
+  not part of scope.
+- Evaluation method: arms vs. baseline with four gates, gold labels
+  from reviewed templates, review classification
+  correct / regression / tie.
