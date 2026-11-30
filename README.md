@@ -2,7 +2,7 @@
 
 Clickable prototype that turns supplier datasheet PDFs into reviewed product
 data in a local Shopware 6 shop. Milestone M1 is the Shopware container and
-Admin API client.
+Admin API client. Milestone M2 extracts structured fields from a datasheet PDF.
 
 ## Requirements
 
@@ -77,3 +77,35 @@ uv run python scripts/m1_verify.py
 ```
 
 Expected output includes the product number, `custom field set custom_coffee_machine: created` (or `exists` on a second run), and a non-empty `after` value.
+
+## Verify M2
+
+Unit tests do not need an API key or the sample PDFs:
+
+```bash
+uv run pytest
+```
+
+The live check calls Claude for three manufacturer datasheets. Put
+`ANTHROPIC_API_KEY` in `.env`, then download the PDFs listed in
+[evals/coffee_machine/sources.md](evals/coffee_machine/sources.md):
+
+```bash
+mkdir -p evals/coffee_machine/pdfs
+curl -L -o evals/coffee_machine/pdfs/bosch_eq500_tp553g07.pdf \
+  https://media3.bsh-group.com/Documents/specsheet/en-GB/TP553G07.pdf
+curl -L -o evals/coffee_machine/pdfs/philips_ep2230.pdf \
+  https://www.documents.philips.com/assets/20231113/eda4b51991d04ec295f0b0b90110c91f.pdf
+curl -L -o evals/coffee_machine/pdfs/yunio_x90.pdf \
+  https://yunio.eu/cdn/shop/files/YUNIO_X90_EN_FACTSHEET_1.pdf
+```
+
+```bash
+uv run python scripts/m2_verify.py
+```
+
+The script exits 0 and prints one validated JSON object per PDF, then
+`valid: coffee_machine`. Each object has six fields (`power_watts`,
+`water_tank_liters`, `has_grinder`, `manufacturer`, `model_name`,
+`description`) with `value`, `evidence`, and `confidence`. A missing file,
+a missing API key, or an invalid model response exits 1 and names the file.

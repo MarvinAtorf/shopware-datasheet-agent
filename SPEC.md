@@ -264,8 +264,11 @@ Day 4
 - .env variables: ANTHROPIC_API_KEY, SHOPWARE_URL,
   SHOPWARE_ACCESS_KEY_ID, SHOPWARE_SECRET_ACCESS_KEY,
   SHOPWARE_DEMO_PRODUCT_NUMBER
-- PDF text extraction: pdfplumber is the starting point. In M2,
-  compare pdfplumber and PyMuPDF on the 3 sample PDFs and record
-  the choice here.
+- PDF text extraction: pdfplumber. Compared with PyMuPDF on the
+  three M2 samples (Bosch EQ500 TP553G07, Philips EP2230/10,
+  Yunio X90). Both kept rated power, water-tank capacity, and
+  grinder (pages 2/3/4; characters 4441 vs 4454, 5250 vs 5348,
+  1534 vs 1559). pdfplumber stays. PyMuPDF is AGPL and is not
+  a dependency.
 - No winner is named until every coffee_machine gold file is
   marked reviewed: true; the stretch goal waits on that.
