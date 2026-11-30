@@ -87,7 +87,7 @@ The live check calls Claude for three manufacturer datasheets. Put
 
 ```bash
 mkdir -p evals/coffee_machine/pdfs
-curl -L -o evals/coffee_machine/pdfs/bosch_eq500_tp553g07.pdf \
+curl -L -o evals/coffee_machine/pdfs/siemens_eq500_tp553g07.pdf \
   https://media3.bsh-group.com/Documents/specsheet/en-GB/TP553G07.pdf
 curl -L -o evals/coffee_machine/pdfs/philips_ep2230.pdf \
   https://www.documents.philips.com/assets/20231113/eda4b51991d04ec295f0b0b90110c91f.pdf
@@ -100,7 +100,8 @@ uv run python scripts/m2_verify.py
 ```
 
 The script exits 0 and prints one validated JSON object per PDF, then
-`valid: coffee_machine`. Each object has six fields (`power_watts`,
-`water_tank_liters`, `has_grinder`, `manufacturer`, `model_name`,
-`description`) with `value`, `evidence`, and `confidence`. A missing file,
-a missing API key, or an invalid model response exits 1 and names the file.
+`valid: coffee_machine`, then the model, input tokens, output tokens, and
+duration. Each object has the category fields plus `manufacturer`,
+`model_name`, and `description`, and each field has `value`, `evidence`,
+and `confidence`. A missing file, a missing API key, or an invalid model
+response exits 1 and names the file.

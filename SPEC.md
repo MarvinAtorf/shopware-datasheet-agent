@@ -54,8 +54,8 @@ fields:
 
 Supported types: `str`, `int`, `float`, `bool`.
 Supported units for conversion: length (mm, cm, m), mass (g, kg),
-volume (ml, l), power (W, kW). Values are normalized to the unit
-defined in the schema.
+volume (ml, l), power (W, kW), pressure (bar). Values are normalized
+to the unit defined in the schema.
 
 The Pydantic model, the extraction prompt, and the Shopware mapping
 are generated from the schema at runtime.
@@ -265,7 +265,7 @@ Day 4
   SHOPWARE_ACCESS_KEY_ID, SHOPWARE_SECRET_ACCESS_KEY,
   SHOPWARE_DEMO_PRODUCT_NUMBER
 - PDF text extraction: pdfplumber. Compared with PyMuPDF on the
-  three M2 samples (Bosch EQ500 TP553G07, Philips EP2230/10,
+  three M2 samples (Siemens EQ500 TP553G07, Philips EP2230/10,
   Yunio X90). Both kept rated power, water-tank capacity, and
   grinder (pages 2/3/4; characters 4441 vs 4454, 5250 vs 5348,
   1534 vs 1559). pdfplumber stays. PyMuPDF is AGPL and is not
