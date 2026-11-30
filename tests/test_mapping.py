@@ -58,6 +58,11 @@ def test_coffee_machine_schema_matches_the_spec_example() -> None:
         "custom_coffee_machine_power_watts",
         "custom_coffee_machine_water_tank_liters",
         "custom_coffee_machine_has_grinder",
+        "custom_coffee_machine_pump_pressure_bar",
+        "custom_coffee_machine_width_mm",
+        "custom_coffee_machine_height_mm",
+        "custom_coffee_machine_depth_mm",
+        "custom_coffee_machine_weight_kg",
         "custom_coffee_machine_manufacturer",
         "custom_coffee_machine_model_name",
     ]
@@ -65,6 +70,10 @@ def test_coffee_machine_schema_matches_the_spec_example() -> None:
     assert types["custom_coffee_machine_power_watts"] == "int"
     assert types["custom_coffee_machine_water_tank_liters"] == "float"
     assert types["custom_coffee_machine_has_grinder"] == "bool"
+    assert types["custom_coffee_machine_pump_pressure_bar"] == "float"
+    assert types["custom_coffee_machine_width_mm"] == "int"
+    assert types["custom_coffee_machine_weight_kg"] == "float"
+    assert "custom_coffee_machine_description" not in types
 
 
 @pytest.mark.parametrize(

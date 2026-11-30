@@ -12,3 +12,23 @@ fields:
   - name: has_grinder
     type: bool
     description: Built-in coffee grinder
+  - name: pump_pressure_bar
+    type: float
+    unit: bar
+    description: Pump pressure
+  - name: width_mm
+    type: int
+    unit: mm
+    description: Device width, excluding packaging
+  - name: height_mm
+    type: int
+    unit: mm
+    description: Device height, excluding packaging
+  - name: depth_mm
+    type: int
+    unit: mm
+    description: Device depth, excluding packaging
+  - name: weight_kg
+    type: float
+    unit: kg
+    description: Device weight, excluding packaging
