@@ -29,11 +29,6 @@ docker compose up -d
 Wait until the storefront answers at http://localhost:8080, then open
 http://localhost:8080/admin.
 
-Default dockware login:
-
-- User: `admin`
-- Password: `shopware`
-
 ### Create the Admin API integration
 
 Do this once in the Shopware admin. The keys are not created by code.
