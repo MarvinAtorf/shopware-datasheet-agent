@@ -9,7 +9,8 @@ them, and only approved data is written to Shopware via the Admin API.
 The system is category-agnostic: adding a product category means adding
 one schema file, not writing code.
 
-Timebox: 3 working days.
+Timebox: 4 working days – clickable prototype (M1–M4) in 2 days,
+evaluation and documentation (M5–M6) in 2 days.
 
 ## 2. Non-goals
 - No authentication / multi-user support
@@ -113,7 +114,7 @@ Modules:
 
 ### 6.1 Setup
 - Gold sets per category in `evals/<category>/gold/*.json`
-  - `coffee_machine`: 10–15 real manufacturer datasheets
+  - `coffee_machine`: 10 real manufacturer datasheets
   - `monitor` (stretch): 5 datasheets
 - Arms: each model + prompt combination is one arm
   - `sonnet` – Claude Sonnet, zero-shot (baseline)
@@ -180,12 +181,16 @@ Day 2
   approve writes to Shopware
 
 Day 3
-- M5: Ollama client + gold set with CONVENTIONS.md + eval runner
-  (3 runs per arm) + review file + report with all four gates
+- M5: Ollama client, eval runner, gold templates, CONVENTIONS.md,
+  start labelling; local arm runs overnight
+
+Day 4
+- M5 finished: labelling complete, review file, report with all four
+  gates
 - M6: README with setup, demo GIF, eval results, and
   "Where the agent was wrong" section
-- Stretch: `monitor` schema + 5-document gold set, run with the
-  best arm from M5, results added to the report
+- Stretch, if time allows: `monitor` schema + 5-document gold set,
+  run with the best arm from M5, results added to the report
 
 ## 9. Working rules for the coding agent
 - Implement one milestone at a time; do not start the next one
@@ -194,7 +199,9 @@ Day 3
   change, then wait for approval
 - Never hardcode category-specific fields in code – everything
   category-specific comes from `schemas/`
-- Never write to Shopware outside the approve endpoint
+- Application code writes to Shopware only from the approve endpoint.
+  Sole exception: the M1 verification script may patch the single
+  demo product set in SHOPWARE_DEMO_PRODUCT_NUMBER.
 - No new dependencies without listing them in the plan first
 - All code comments and docstrings in English
 - Secrets (API keys, Shopware credentials) only via `.env`, never
@@ -224,3 +231,41 @@ Day 3
 - Evaluation method: arms vs. baseline with four gates, gold labels
   from reviewed templates, review classification
   correct / regression / tie.
+- Common fields: the schema loader appends manufacturer,
+  model_name and description to every category schema; category
+  YAML files contain only category-specific fields.
+- Mapping of common fields: description → product.description in
+  the system default language; manufacturer and model_name →
+  custom_<category>_manufacturer / custom_<category>_model_name.
+  Native Shopware manufacturer and product name stay untouched.
+- Approve writes only fields marked accept. Rejected and untouched
+  fields are omitted, so existing values are never cleared. A
+  manual edit counts as accept with the edited value.
+- description is exempt from the evidence check, labeled as
+  generated in the UI, and still requires explicit accept.
+- Evidence match: before comparison, both quote and source text
+  are normalized (Unicode NFKC, line-end hyphenation removed, all
+  whitespace variants collapsed, case-insensitive). A quote is
+  supported if it is a contiguous substring of the normalized
+  source text; otherwise the field is unsupported and can only be
+  accepted after a manual edit.
+- Unit coercion: convert to the schema unit, then round half up
+  for int. If rounding changes the value by more than 2 %, flag
+  the field in the UI.
+- Product picker: Admin API search by product number or name;
+  the user selects one existing product.
+- Shopware image: pinned image tag that publishes linux/arm64,
+  verified with `docker manifest inspect` before use, with demo
+  data. Shopware runs on host port 8080 (FastAPI uses 8000).
+- The integration is created manually in the Shopware admin;
+  the steps are documented in the README.
+- The M1 script lists existing products; the user sets one
+  product number in SHOPWARE_DEMO_PRODUCT_NUMBER.
+- .env variables: ANTHROPIC_API_KEY, SHOPWARE_URL,
+  SHOPWARE_ACCESS_KEY_ID, SHOPWARE_SECRET_ACCESS_KEY,
+  SHOPWARE_DEMO_PRODUCT_NUMBER
+- PDF text extraction: pdfplumber is the starting point. In M2,
+  compare pdfplumber and PyMuPDF on the 3 sample PDFs and record
+  the choice here.
+- No winner is named until every coffee_machine gold file is
+  marked reviewed: true; the stretch goal waits on that.
