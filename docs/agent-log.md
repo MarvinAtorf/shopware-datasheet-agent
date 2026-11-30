@@ -1,9 +1,9 @@
-# M2 agent note
+# Agent log
 
-Cursor's mistakes on milestone M2, and how long the milestone took.
-This is not the extraction-model review. That belongs in M6.
+One section per milestone. This is the coding-agent log, not the
+extraction-model review.
 
-## Duration
+## M2
 
 Times are Europe/Berlin on 2026-11-30.
 
@@ -18,15 +18,14 @@ From the request to a successful extraction: about 21 minutes.
 From approval to the commit: 9 minutes. The live check passed
 about 6 minutes after the commit.
 
-## Where Cursor was wrong
-
 The BSH sheet `TP553G07` was filed and described as a Bosch EQ500.
-The filename is `bosch_eq500_tp553g07.pdf`. The same Bosch label is in
-`evals/coffee_machine/sources.md` and in the PDF decision in `SPEC.md`.
-The PDF text contains "Siemens" and does not contain "Bosch".
-The extraction returned manufacturer Siemens, with a quote from the
-sheet. Cursor kept calling the file a Bosch datasheet in the result
-summary after that output was already visible.
+The filename was `bosch_eq500_tp553g07.pdf`. The same Bosch label was
+in `evals/coffee_machine/sources.md` and in the PDF decision in
+`SPEC.md`. The PDF text contains "Siemens" and does not contain
+"Bosch". The extraction returned manufacturer Siemens, with a quote
+from the sheet. Cursor kept calling the file a Bosch datasheet in the
+result summary after that output was already visible.
 
 The EQ500 name and the BSH host were treated as proof of the Bosch
-brand. The sheet itself was not checked.
+brand. The sheet itself was not checked. The review renamed the sample
+reference to `siemens_eq500_tp553g07.pdf`.
