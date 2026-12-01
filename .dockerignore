@@ -3,6 +3,7 @@
 .env
 data/
 uploads/
+build/
 tests/
 evals/
 docs/

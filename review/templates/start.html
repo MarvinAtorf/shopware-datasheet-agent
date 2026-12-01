@@ -4,6 +4,9 @@
 {% if error %}
 <p class="error">{{ error }}</p>
 {% endif %}
+{% if embedded %}
+<p id="selected-product">{{ product_number }} {{ product_name }}</p>
+{% else %}
 <p>
   <label for="product-query">Product number or name</label>
   <input id="product-query" type="search" name="q" autocomplete="off"
@@ -11,11 +14,16 @@
          hx-trigger="keyup changed delay:300ms, search"
          hx-target="#product-results">
 </p>
-<form action="/runs" method="post" enctype="multipart/form-data"
-      hx-post="/runs" hx-encoding="multipart/form-data"
+{% endif %}
+<form action="{{ path_for('/runs', token, prefix) }}" method="post" enctype="multipart/form-data"
+      hx-post="{{ path_for('/runs', token, prefix) }}" hx-encoding="multipart/form-data"
       hx-target="#main" hx-select="#main" hx-swap="outerHTML"
       hx-indicator="#extracting" hx-disabled-elt="find button">
+  {% if embedded %}
+  <input type="hidden" name="product_id" value="{{ product_id }}">
+  {% else %}
   <div id="product-results"></div>
+  {% endif %}
   <p>
     <label for="category">Category</label>
     <select id="category" name="category" required>

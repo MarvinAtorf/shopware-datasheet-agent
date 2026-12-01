@@ -4,8 +4,17 @@ services:
     platform: linux/arm64
     ports:
       - "8080:80"
+    environment:
+      # Browser origin. Registration stores this URL for frame-ancestors.
+      # Dockware's PHP-FPM does not see this variable. SHOP_DOMAIN makes the
+      # image write the same origin into the shop .env, which the admin reads.
+      # Restart this service before app:install.
+      APP_URL: http://localhost:8080
+      SHOP_DOMAIN: localhost:8080
     volumes:
       - shopware-mysql:/var/lib/mysql
+      # Render with scripts/render_manifest.py before installing the app.
+      - ./build/shopware-app/DatasheetAgent:/var/www/html/custom/apps/DatasheetAgent
 
   app:
     build:

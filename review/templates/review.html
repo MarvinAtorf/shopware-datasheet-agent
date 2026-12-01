@@ -10,7 +10,7 @@
     Duration {{ duration_display }} s.
   </p>
   {% if run.approve_state == "approved" %}
-  <p>This run is already approved. <a href="/runs/{{ run.id }}/result">View the result</a>.</p>
+  <p>This run is already approved. <a href="{{ path_for('/runs/' ~ run.id ~ '/result', token, prefix) }}">View the result</a>.</p>
   {% elif run.approve_state == "failed" %}
   <p class="error">Approve failed. You can retry.</p>
   {% endif %}
@@ -33,7 +33,9 @@
       {% endfor %}
     </tbody>
   </table>
-  <form method="post" action="/runs/{{ run.id }}/approve">
+  {% set approve_url = path_for('/runs/' ~ run.id ~ '/approve', token, prefix) %}
+  <form method="post" action="{{ approve_url }}"
+        {% if token %}hx-post="{{ approve_url }}" hx-target="#main" hx-select="#main" hx-swap="outerHTML"{% endif %}>
     <button type="submit">Approve</button>
   </form>
 </div>

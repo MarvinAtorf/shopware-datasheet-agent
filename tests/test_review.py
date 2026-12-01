@@ -255,6 +255,10 @@ def test_create_app_from_env_names_missing_variables(monkeypatch: pytest.MonkeyP
         "SHOPWARE_URL",
         "SHOPWARE_ACCESS_KEY_ID",
         "SHOPWARE_SECRET_ACCESS_KEY",
+        "APP_NAME",
+        "APP_SECRET",
+        "APP_URL_INTERNAL",
+        "APP_URL_PUBLIC",
     ):
         monkeypatch.setenv(name, "")
     monkeypatch.setenv("SHOPWARE_DEMO_PRODUCT_NUMBER", "SWDEMO")
@@ -264,6 +268,8 @@ def test_create_app_from_env_names_missing_variables(monkeypatch: pytest.MonkeyP
 
     message = str(caught.value)
     assert "SHOPWARE_ACCESS_KEY_ID" in message
+    assert "APP_SECRET" in message
+    assert "APP_URL_PUBLIC" in message
     assert "SHOPWARE_DEMO_PRODUCT_NUMBER" not in message
 
 
