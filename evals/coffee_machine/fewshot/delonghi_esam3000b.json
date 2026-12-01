@@ -1,0 +1,62 @@
+{
+  "document": "delonghi_esam3000b.pdf",
+  "purpose": "few-shot example for the haiku-fewshot arm, excluded from the gold set",
+  "labelled_by": "Claude Opus 5.5 (high), human-reviewed",
+  "output": {
+    "power_watts": {
+      "value": 1450,
+      "evidence": "Leistung 1.450 Watt",
+      "confidence": "high"
+    },
+    "water_tank_liters": {
+      "value": 1.8,
+      "evidence": "Fassungsvermögen Wassertank l 1,8",
+      "confidence": "high"
+    },
+    "has_grinder": {
+      "value": true,
+      "evidence": "Leises Kegelmahlwerk (13-stufig)",
+      "confidence": "high"
+    },
+    "pump_pressure_bar": {
+      "value": 15.0,
+      "evidence": "Pumpendruck 15 bar",
+      "confidence": "high"
+    },
+    "width_mm": {
+      "value": 285,
+      "evidence": "Abmessungen (HxBxT) mm 360 x 285 x 375",
+      "confidence": "high"
+    },
+    "height_mm": {
+      "value": 360,
+      "evidence": "Abmessungen (HxBxT) mm 360 x 285 x 375",
+      "confidence": "high"
+    },
+    "depth_mm": {
+      "value": 375,
+      "evidence": "Abmessungen (HxBxT) mm 360 x 285 x 375",
+      "confidence": "high"
+    },
+    "weight_kg": {
+      "value": 9.5,
+      "evidence": "Gewicht Kg 9,5",
+      "confidence": "medium"
+    },
+    "manufacturer": {
+      "value": "De'Longhi",
+      "evidence": "De‘Longhi Deutschland GmbH",
+      "confidence": "high"
+    },
+    "model_name": {
+      "value": "ESAM 3000.B",
+      "evidence": "ESAM 3000.B",
+      "confidence": "high"
+    },
+    "description": {
+      "value": "Der De'Longhi ESAM 3000.B ist ein Kaffeevollautomat mit Kegelmahlwerk und Milchaufschäumdüse für Cappuccino und Latte Macchiato. Er hat einen 1,8-Liter-Wassertank, 15 bar Pumpendruck und eine herausnehmbare Brühgruppe.",
+      "evidence": "",
+      "confidence": "medium"
+    }
+  }
+}

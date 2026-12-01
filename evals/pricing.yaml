@@ -1,0 +1,30 @@
+# Anthropic API prices in USD per 1M tokens, maintained by hand.
+# Update source_url and retrieved whenever the values change.
+# The eval runner copies this file into evals/results/<run-id>/ as the
+# price snapshot for that run.
+#
+# Thinking tokens are part of usage.output_tokens and are billed at the
+# output rate. They are not added a second time.
+# Tiers: the first tier whose max_input_tokens is >= the request's input
+# tokens applies; null means no upper limit. The whole request pays the
+# rate of its tier.
+
+source_url: https://platform.claude.com/docs/en/about-claude/pricing
+retrieved: 2026-12-01
+currency: USD
+
+models:
+  claude-sonnet-5-5:
+    tiers:
+      - max_input_tokens: null
+        input: 2.00
+        output: 10.00
+
+  claude-haiku-5-5:
+    tiers:
+      - max_input_tokens: 100000
+        input: 0.10
+        output: 0.50
+      - max_input_tokens: null
+        input: 0.50
+        output: 2.50

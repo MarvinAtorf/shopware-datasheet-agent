@@ -259,3 +259,66 @@ http://localhost:8000 still uses the integration in `.env`.
 
 In the admin, open a product and click **Datenblatt prüfen**. The review
 UI opens for that product. There is no product search in the modal.
+
+## Gold set
+
+Nine real manufacturer datasheets for `coffee_machine`, labelled
+according to [evals/coffee_machine/CONVENTIONS.md](evals/coffee_machine/CONVENTIONS.md).
+
+Drafts were created with Claude Opus 5.5 (effort: high). A human checks
+every field against the PDF before `reviewed` is set to true.
+
+The drafting model and the evaluated arms are from the same model family.
+That is a bias risk. The mitigation is the human review against the PDF
+and the evidence quote stored on every field.
+
+The few-shot example is a De'Longhi ESAM 3000.B. Gold document
+`delonghi_ecam29x` is the same brand. The haiku-fewshot arm sees
+"De'Longhi" in its example. The impact is small because the brand is
+also printed in the ECAM manual. The example is not replaced.
+
+The report names a winner only when every gold file is reviewed.
+
+## Verify M5
+
+Unit tests do not call the Messages API. Matplotlib is in the `evals`
+dependency group:
+
+```bash
+uv run --group evals pytest
+```
+
+The dry run scores the nine drafts and writes the report and both plots
+under `evals/results/<run-id>/`. It does not call the Messages API, and
+it does not write `evals/report.md`.
+
+```bash
+uv run --group evals python -m evals.runner \
+  --category coffee_machine \
+  --include-unreviewed \
+  --dry-run
+```
+
+That command spends nothing on the Messages API. A live run of the same
+matrix, without `--dry-run`, is about $1–$3.
+
+## Iteration
+
+The first run found specification gaps, not model errors. Numeric fields
+were correct for all arms in v1 and v3.
+
+v2 was discarded because the manufacturer prompt named gold brands (JURA,
+Siemens) and the report had no hallucination rate, so Sonnet returned
+Siemens with empty evidence on bosch_tie20301.
+
+The first hallucination count mixed stitched quotes with invented values,
+and rescoring splits unsupported evidence from hallucinations.
+
+v1 is [evals/history/v1/report.md](evals/history/v1/report.md). v3 is the
+current [evals/report.md](evals/report.md).
+
+| arm | field accuracy v1 | field accuracy v3 | manufacturer v1 | manufacturer v3 | model_name v1 | model_name v3 | cost p50 v1 (USD) | cost p50 v3 (USD) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| sonnet | 0.946 | 1.000 | 0.714 | 1.000 | 0.750 | 1.000 | 0.018110 | 0.018130 |
+| haiku | 0.932 | 1.000 | 0.571 | 1.000 | 0.750 | 1.000 | 0.000930 | 0.001016 |
+| haiku-fewshot | 0.950 | 1.000 | 0.762 | 1.000 | 0.750 | 1.000 | 0.001329 | 0.001336 |

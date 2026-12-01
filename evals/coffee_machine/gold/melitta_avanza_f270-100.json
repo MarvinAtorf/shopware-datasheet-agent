@@ -1,0 +1,54 @@
+{
+  "document": "melitta_avanza_f270-100.pdf",
+  "category": "coffee_machine",
+  "target_variant": "F27/0-100",
+  "reviewed": true,
+  "labelled_by": "Claude Opus 5.5 (high), human-reviewed",
+  "fields": {
+    "power_watts": {
+      "value": 1450,
+      "evidence": "1.450 Watt"
+    },
+    "water_tank_liters": {
+      "value": 1.5,
+      "evidence": "XL Wassertank mit 1,5 l Fassungsvermögen"
+    },
+    "has_grinder": {
+      "value": true,
+      "evidence": "superleises Stahl-Kegelmahlwerk"
+    },
+    "pump_pressure_bar": {
+      "value": null,
+      "evidence": ""
+    },
+    "width_mm": {
+      "value": 200,
+      "evidence": "Maße (B x H x T) 200 x 353 x 455 mm"
+    },
+    "height_mm": {
+      "value": 353,
+      "evidence": "Maße (B x H x T) 200 x 353 x 455 mm"
+    },
+    "depth_mm": {
+      "value": 455,
+      "evidence": "Maße (B x H x T) 200 x 353 x 455 mm"
+    },
+    "weight_kg": {
+      "value": null,
+      "evidence": ""
+    },
+    "manufacturer": {
+      "value": "Melitta",
+      "evidence": "Melitta ® Avanza ®"
+    },
+    "model_name": {
+      "value": "F27/0-100",
+      "evidence": "Typennr. ... F27/0-100"
+    }
+  },
+  "uncertain_fields": {},
+  "notes": [
+    "No pump pressure and no weight in the document: both must be null.",
+    "Series name 'Avanza' is not the model code."
+  ]
+}

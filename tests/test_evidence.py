@@ -256,3 +256,76 @@ def test_leader_dots_before_kilograms() -> None:
     assessment = _assessment(_field("weight_kg", "float", "kg"), quote, 8.1, quote)
 
     assert assessment.status == "supported"
+
+
+def test_jura_a9_newline_quote_is_supported_when_fragments_are_close() -> None:
+    source = (
+        "Fassungsvermögen 1,1 l Voraussetzung: Der Startbildschirm wird angezeigt. "
+        "Wassertank (ohne Filter) zeigt."
+    )
+    quote = "Fassungsvermögen 1,1 l\nWassertank (ohne Filter)"
+    assessment = _assessment(_field("water_tank_liters", "float", "l"), source, 1.1, quote)
+    spaced = "Fassungsvermögen 1,1 l Wassertank (ohne Filter)"
+    joined = _assessment(_field("water_tank_liters", "float", "l"), source, 1.1, spaced)
+
+    assert assessment.status == "supported"
+    assert joined.status == "unsupported"
+
+
+def test_fragments_more_than_300_characters_apart_are_unsupported() -> None:
+    apart = _assessment(
+        _field("manufacturer", "str"),
+        "alpha" + ("x" * 292) + "beta",
+        "Acme",
+        "alpha\nbeta",
+    )
+    close = _assessment(
+        _field("manufacturer", "str"),
+        "alpha" + ("x" * 291) + "beta",
+        "Acme",
+        "alpha\nbeta",
+    )
+    later = _assessment(
+        _field("manufacturer", "str"),
+        "alpha" + ("x" * 301) + "beta alpha",
+        "Acme",
+        "alpha\nbeta",
+    )
+
+    assert apart.status == "unsupported"
+    assert close.status == "supported"
+    assert later.status == "supported"
+
+
+def test_melitta_ellipsis_quote_is_supported() -> None:
+    source = (
+        "Flüsterleises Mahlwerk steht im Titel. "
+        "Ihr Kaffeevollautomat verfügt über ein superleises Stahl-Kegelmahlwerk."
+    )
+    quote = (
+        "Flüsterleises Mahlwerk ... "
+        "Ihr Kaffeevollautomat verfügt über ein superleises Stahl-Kegelmahlwerk"
+    )
+    assessment = _assessment(_field("has_grinder", "bool"), source, True, quote)
+
+    assert assessment.status == "supported"
+
+
+def test_ellipsis_character_joins_fragments_and_a_short_piece_is_ignored() -> None:
+    joined = _assessment(
+        _field("manufacturer", "str"),
+        "left side words and right side words",
+        "Acme",
+        "left side \u2026 right side",
+    )
+    short = _assessment(
+        _field("water_tank_liters", "float", "l"),
+        "Fassungsvermögen 1,1 l only",
+        1.1,
+        "Fassungsvermögen 1,1 l\nx",
+    )
+    code = _assessment(_field("model_name", "str"), "Model E8 here", "E8", "E8")
+
+    assert joined.status == "supported"
+    assert short.status == "supported"
+    assert code.status == "supported"

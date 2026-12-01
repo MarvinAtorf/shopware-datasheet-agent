@@ -7,12 +7,17 @@ from pydantic import BaseModel
 
 @dataclass(frozen=True)
 class ExtractionUsage:
-    """Token counts and duration for one Messages API call. No prices."""
+    """Token counts and duration for one Messages API call. No prices.
+
+    thinking_tokens is the subset of output_tokens spent on reasoning.
+    Output billing already includes it.
+    """
 
     model: str
     input_tokens: int
     output_tokens: int
     duration_seconds: float
+    thinking_tokens: int = 0
 
 
 @dataclass(frozen=True)

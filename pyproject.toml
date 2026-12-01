@@ -19,6 +19,9 @@ dev = [
     "pytest",
     "respx",
 ]
+evals = [
+    "matplotlib",
+]
 
 [build-system]
 requires = ["setuptools>=61"]

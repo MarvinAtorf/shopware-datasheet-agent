@@ -1,0 +1,56 @@
+{
+  "document": "jura_e8_e80.pdf",
+  "category": "coffee_machine",
+  "target_variant": "E8",
+  "reviewed": true,
+  "labelled_by": "Claude Opus 5.5 (high), human-reviewed",
+  "fields": {
+    "power_watts": {
+      "value": 1450,
+      "evidence": "Leistung 1450 W"
+    },
+    "water_tank_liters": {
+      "value": 1.9,
+      "evidence": "Fassungsvermögen Wassertank 1,9 l"
+    },
+    "has_grinder": {
+      "value": true,
+      "evidence": "Mahlwerk einstellen"
+    },
+    "pump_pressure_bar": {
+      "value": 15,
+      "evidence": "Pumpendruck statisch max. 15 bar"
+    },
+    "width_mm": {
+      "value": 280,
+      "evidence": "Maße (B × H × T) 28,0 × 35,1 × 43,9 cm"
+    },
+    "height_mm": {
+      "value": 351,
+      "evidence": "Maße (B × H × T) 28,0 × 35,1 × 43,9 cm"
+    },
+    "depth_mm": {
+      "value": 439,
+      "evidence": "Maße (B × H × T) 28,0 × 35,1 × 43,9 cm"
+    },
+    "weight_kg": {
+      "value": 9.8,
+      "evidence": "Gewicht ca. 9,8 kg"
+    },
+    "manufacturer": {
+      "value": "JURA",
+      "evidence": "JURA"
+    },
+    "model_name": {
+      "value": "E8",
+      "evidence": "Bedienungsanleitung E8/E80/E800"
+    }
+  },
+  "uncertain_fields": {
+    "model_name": "document covers several models; target variant is not stated in the document"
+  },
+  "notes": [
+    "Manual covers E8/E80/E800 with one data table; target variant E8 is set in sources.md.",
+    "Technical data on page 42 of 48."
+  ]
+}

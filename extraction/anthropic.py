@@ -2,6 +2,7 @@
 
 import json
 import time
+from collections.abc import Callable
 from typing import Any
 
 import httpx
@@ -16,10 +17,24 @@ API_VERSION = "2023-06-01"
 DEFAULT_MODEL = "claude-sonnet-5-5"
 TOOL_NAME = "record_product_data"
 MAX_TOKENS = 8192
+MAX_ATTEMPTS = 4
+# Waits before attempts 2, 3, and 4.
+BACKOFF_SECONDS = (0.5, 1.0, 2.0)
 
 
 class ExtractionError(RuntimeError):
-    """Raised when the model response is missing or does not match the schema."""
+    """Raised when the model response is missing or does not match the schema.
+
+    kind is "api" after a transient failure, "model" when the response
+    has no tool call or does not match the schema, and "fatal" for other
+    client errors that should stop the run.
+    """
+
+    def __init__(self, message: str, *, kind: str = "model") -> None:
+        super().__init__(message)
+        self.kind = kind
+        self.latency_seconds: float | None = None
+        self.usage: ExtractionUsage | None = None
 
 
 class AnthropicClient:
@@ -30,11 +45,13 @@ class AnthropicClient:
         api_key: str,
         model: str = DEFAULT_MODEL,
         http: httpx.Client | None = None,
+        sleep: Callable[[float], None] | None = None,
     ) -> None:
         self.model = model
         self._api_key = api_key
         self._owns_http = http is None
         self._http = http or httpx.Client(timeout=120.0)
+        self._sleep = sleep or time.sleep
 
     def close(self) -> None:
         if self._owns_http:
@@ -51,6 +68,7 @@ class AnthropicClient:
         schema: dict[str, Any],
         source_text: str,
         model_cls: type[BaseModel],
+        example: tuple[str, dict[str, Any]] | None = None,
     ) -> ExtractionResult:
         """Return one validated extraction and the usage of this call."""
         try:
@@ -72,49 +90,104 @@ class AnthropicClient:
             "tool_choice": {"type": "auto"},
             "output_config": {"effort": "low"},
             "messages": [
-                {"role": "user", "content": build_prompt(schema, source_text)},
+                {"role": "user", "content": build_prompt(schema, source_text, example)},
             ],
         }
         started = time.perf_counter()
-        body = self._post(payload)
+        try:
+            body = self._post(payload)
+        except ExtractionError as exc:
+            exc.latency_seconds = time.perf_counter() - started
+            raise
         duration = time.perf_counter() - started
-        tool_input = _tool_input(body)
+        usage = _optional_usage(body, self.model, duration)
+        try:
+            tool_input = _tool_input(body)
+        except ExtractionError as exc:
+            exc.latency_seconds = duration
+            exc.usage = usage
+            raise
+        if usage is None:
+            error = ExtractionError("Anthropic response did not include usage.")
+            error.latency_seconds = duration
+            raise error
         try:
             extraction = model_cls.model_validate(tool_input)
         except ValidationError as exc:
-            raise ExtractionError(
-                f"Anthropic tool call did not match the schema: {exc}"
-            ) from exc
-        return ExtractionResult(
-            extraction=extraction,
-            usage=_usage(body, self.model, duration),
-        )
+            error = ExtractionError(
+                f"Anthropic tool call did not match the schema: {exc}",
+                kind="model",
+            )
+            error.latency_seconds = duration
+            error.usage = usage
+            raise error from exc
+        return ExtractionResult(extraction=extraction, usage=usage)
 
     def _post(self, payload: dict[str, Any]) -> dict[str, Any]:
-        try:
-            response = self._http.post(
-                API_URL,
-                headers={
-                    "x-api-key": self._api_key,
-                    "anthropic-version": API_VERSION,
-                    "content-type": "application/json",
-                },
-                json=payload,
-            )
-        except httpx.HTTPError as exc:
-            raise ExtractionError(f"Anthropic request failed: {exc}") from exc
-        if response.status_code != 200:
-            raise ExtractionError(
-                f"Anthropic request failed with status {response.status_code}: "
-                f"{_error_detail(response)}"
-            )
-        try:
-            body = response.json()
-        except json.JSONDecodeError as exc:
-            raise ExtractionError("Anthropic response was not JSON.") from exc
-        if not isinstance(body, dict):
-            raise ExtractionError("Anthropic response was not an object.")
-        return body
+        last_error: ExtractionError | None = None
+        for attempt in range(1, MAX_ATTEMPTS + 1):
+            try:
+                response = self._http.post(
+                    API_URL,
+                    headers={
+                        "x-api-key": self._api_key,
+                        "anthropic-version": API_VERSION,
+                        "content-type": "application/json",
+                    },
+                    json=payload,
+                )
+            except httpx.TimeoutException as exc:
+                last_error = ExtractionError(
+                    f"Anthropic request timed out: {exc}",
+                    kind="api",
+                )
+                last_error.__cause__ = exc
+            except httpx.TransportError as exc:
+                last_error = ExtractionError(
+                    f"Anthropic request failed: {exc}",
+                    kind="api",
+                )
+                last_error.__cause__ = exc
+            else:
+                if response.status_code == 200:
+                    return _json_body(response)
+                detail = (
+                    f"Anthropic request failed with status {response.status_code}: "
+                    f"{_error_detail(response)}"
+                )
+                if _is_transient(response.status_code):
+                    last_error = ExtractionError(detail, kind="api")
+                else:
+                    raise ExtractionError(detail, kind="fatal")
+            if attempt == MAX_ATTEMPTS:
+                assert last_error is not None
+                raise last_error
+            self._sleep(BACKOFF_SECONDS[attempt - 1])
+        raise ExtractionError("Anthropic request failed.", kind="api")
+
+
+def _is_transient(status: int) -> bool:
+    return status == 429 or status == 529 or 500 <= status <= 599
+
+
+def _json_body(response: httpx.Response) -> dict[str, Any]:
+    try:
+        body = response.json()
+    except json.JSONDecodeError as exc:
+        raise ExtractionError("Anthropic response was not JSON.") from exc
+    if not isinstance(body, dict):
+        raise ExtractionError("Anthropic response was not an object.")
+    return body
+
+
+def _optional_usage(
+    body: dict[str, Any],
+    fallback_model: str,
+    duration: float,
+) -> ExtractionUsage | None:
+    if "usage" not in body or body["usage"] is None:
+        return None
+    return _usage(body, fallback_model, duration)
 
 
 def _usage(body: dict[str, Any], fallback_model: str, duration: float) -> ExtractionUsage:
@@ -129,7 +202,17 @@ def _usage(body: dict[str, Any], fallback_model: str, duration: float) -> Extrac
         input_tokens=_token_count(usage, "input_tokens"),
         output_tokens=_token_count(usage, "output_tokens"),
         duration_seconds=duration,
+        thinking_tokens=_thinking_tokens(usage),
     )
+
+
+def _thinking_tokens(usage: dict[str, Any]) -> int:
+    details = usage.get("output_tokens_details")
+    if details is None:
+        return 0
+    if not isinstance(details, dict) or "thinking_tokens" not in details:
+        raise ExtractionError("Anthropic response did not include thinking_tokens.")
+    return _token_count(details, "thinking_tokens")
 
 
 def _token_count(usage: dict[str, Any], key: str) -> int:

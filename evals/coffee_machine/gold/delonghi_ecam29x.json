@@ -1,0 +1,57 @@
+{
+  "document": "delonghi_ecam29x.pdf",
+  "category": "coffee_machine",
+  "target_variant": "ECAM29X.6Y",
+  "reviewed": true,
+  "labelled_by": "Claude Opus 5.5 (high), human-reviewed",
+  "fields": {
+    "power_watts": {
+      "value": 1450,
+      "evidence": "Leistung: 1450 W (max. 10A)"
+    },
+    "water_tank_liters": {
+      "value": 1.8,
+      "evidence": "Fassungsvermögen des Wassertanks: 1,8 l"
+    },
+    "has_grinder": {
+      "value": true,
+      "evidence": "Einstellung des Mahlwerks"
+    },
+    "pump_pressure_bar": {
+      "value": 15,
+      "evidence": "Druck: 1.5 MPa (15 bar)"
+    },
+    "width_mm": {
+      "value": 240,
+      "evidence": "Abmessungen BxTxH: 240x440x360 mm"
+    },
+    "height_mm": {
+      "value": 360,
+      "evidence": "Abmessungen BxTxH: 240x440x360 mm"
+    },
+    "depth_mm": {
+      "value": 440,
+      "evidence": "Abmessungen BxTxH: 240x440x360 mm"
+    },
+    "weight_kg": {
+      "value": 9.6,
+      "evidence": "Gewicht (verschieden je nach Modell): 9,6 kg"
+    },
+    "manufacturer": {
+      "value": "De'Longhi",
+      "evidence": "De’Longhi"
+    },
+    "model_name": {
+      "value": "ECAM29X.6Y",
+      "evidence": "ECAM29X.6Y - 29X.8Y EX:1 - FEB296X - 298X EX:1"
+    }
+  },
+  "uncertain_fields": {
+    "model_name": "Manual covers a model range (ECAM29X.6Y - 29X.8Y, FEB296X - 298X); no single model code.",
+    "weight_kg": "Weight is stated as varying by model; the target variant is not a single model."
+  },
+  "notes": [
+    "Trap: axis order is B x T x H, so 440 is depth and 360 is height.",
+    "Trap: pressure is given as MPa first, bar second."
+  ]
+}

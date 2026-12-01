@@ -1,0 +1,58 @@
+{
+  "document": "philips_ep2230.pdf",
+  "category": "coffee_machine",
+  "target_variant": "EP2230/10",
+  "reviewed": true,
+  "labelled_by": "Claude Opus 5.5 (high), human-reviewed",
+  "fields": {
+    "power_watts": {
+      "value": 1500,
+      "evidence": "Power consumption brewing: 1500 W"
+    },
+    "water_tank_liters": {
+      "value": 1.8,
+      "evidence": "Capacity water tank: 1.8 L"
+    },
+    "has_grinder": {
+      "value": true,
+      "evidence": "20,000 cups of finest coffee with durable ceramic grinders"
+    },
+    "pump_pressure_bar": {
+      "value": 15,
+      "evidence": "Pump pressure: 15 bar"
+    },
+    "width_mm": {
+      "value": 246,
+      "evidence": "Product dimensions: 246x371x433 mm"
+    },
+    "height_mm": {
+      "value": 371,
+      "evidence": "Product dimensions: 246x371x433 mm"
+    },
+    "depth_mm": {
+      "value": 433,
+      "evidence": "Product dimensions: 246x371x433 mm"
+    },
+    "weight_kg": {
+      "value": 8,
+      "evidence": "Weight of product: 8 kg"
+    },
+    "manufacturer": {
+      "value": "Philips",
+      "evidence": "Philips Series 2200"
+    },
+    "model_name": {
+      "value": "EP2230/10",
+      "evidence": "EP2230/10"
+    }
+  },
+  "uncertain_fields": {
+    "width_mm": "No axis order printed; W x H x D assumed (Philips leaflet convention).",
+    "height_mm": "No axis order printed; W x H x D assumed (Philips leaflet convention).",
+    "depth_mm": "No axis order printed; W x H x D assumed (Philips leaflet convention)."
+  },
+  "notes": [
+    "'Series 2200' is the series name, not the model code.",
+    "Trap: '20,000 cups' contains a separator with three digits."
+  ]
+}

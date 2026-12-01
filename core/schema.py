@@ -14,11 +14,15 @@ SUPPORTED_UNITS = ("mm", "cm", "m", "g", "kg", "ml", "l", "W", "kW", "bar")
 
 # Appended to every category. description is generated text, not a measured attribute.
 COMMON_FIELDS = (
-    {"name": "manufacturer", "type": "str", "description": "Manufacturer"},
+    {
+        "name": "manufacturer",
+        "type": "str",
+        "description": "Brand name as printed (e.g. Miele, Krups), not the legal company name",
+    },
     {
         "name": "model_name",
         "type": "str",
-        "description": "Model name exactly as printed, without the manufacturer name",
+        "description": "Model code (type number) exactly as printed, without manufacturer or series name",
     },
     {
         "name": "description",

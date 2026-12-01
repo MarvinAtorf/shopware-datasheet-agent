@@ -1,10 +1,19 @@
 """Build the extraction prompt from a loaded category schema."""
 
+import json
 from typing import Any
 
 
-def build_prompt(schema: dict[str, Any], source_text: str) -> str:
-    """Tell the model to call the extraction tool and not to guess."""
+def build_prompt(
+    schema: dict[str, Any],
+    source_text: str,
+    example: tuple[str, dict[str, Any]] | None = None,
+) -> str:
+    """Tell the model to call the extraction tool and not to guess.
+
+    example is the datasheet text and tool input of one worked example.
+    Zero-shot callers omit it.
+    """
     lines = [
         "Extract product data from the datasheet text.",
         "Call the record_product_data tool once.",
@@ -15,6 +24,18 @@ def build_prompt(schema: dict[str, Any], source_text: str) -> str:
         "Fields:",
     ]
     lines.extend(_field_line(field) for field in schema["fields"])
+    if example is not None:
+        example_text, example_output = example
+        lines.extend(
+            [
+                "",
+                "Worked example:",
+                "Datasheet text:",
+                example_text,
+                "record_product_data input:",
+                json.dumps(example_output, ensure_ascii=False, indent=2),
+            ]
+        )
     lines.extend(["", "Datasheet text:", source_text])
     return "\n".join(lines)
 
