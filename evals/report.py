@@ -113,14 +113,13 @@ def write_plots(
     import matplotlib
 
     matplotlib.use("Agg", force=True)
-    import matplotlib.pyplot as plt
 
     points = pareto_points(stats)
     front = pareto_front(points)
     if any(point.cost_p50 <= 0 for point in points):
         raise ValueError("Pareto cost must be positive for a log scale.")
     pareto_path.parent.mkdir(parents=True, exist_ok=True)
-    figure, axis = plt.subplots(figsize=(7.0, 4.5))
+    figure, axis = _new_figure()
     if points:
         costs = [point.cost_p50 for point in points]
         accuracy = [point.accuracy for point in points]
@@ -151,6 +150,7 @@ def write_plots(
                 textcoords="offset points",
                 xytext=offset,
                 fontsize=8,
+                color=_INK,
             )
         if len(front) >= 2:
             ordered = sorted(front, key=lambda item: item.cost_p50)
@@ -160,14 +160,20 @@ def write_plots(
                 color="C1",
             )
     axis.set_xscale("log")
-    axis.set_xlabel(f"Cost per document p50 ({currency})")
-    axis.set_ylabel("Field accuracy")
-    _set_plot_title(axis, dry_run=dry_run, preliminary=preliminary)
-    figure.tight_layout()
-    figure.savefig(pareto_path, dpi=120)
-    plt.close(figure)
+    axis.set_xlabel(f"Cost per document, p50 ({currency}, log scale)")
+    axis.set_ylabel("Field accuracy vs. gold")
+    _save_plot(
+        figure,
+        axis,
+        pareto_path,
+        _plot_title(
+            "Cost vs. field accuracy per arm",
+            dry_run=dry_run,
+            preliminary=preliminary,
+        ),
+    )
 
-    figure, axis = plt.subplots(figsize=(7.0, 4.5))
+    figure, axis = _new_figure()
     arm_names = [stat.arm for stat in stats]
     for index, arm in enumerate(arm_names):
         subset = [point for point in run_points if point.arm == arm]
@@ -177,13 +183,19 @@ def write_plots(
             label=arm,
             color=f"C{index}",
         )
-    axis.set_xlabel("Latency (seconds)")
-    axis.set_ylabel("Field accuracy")
+    axis.set_xlabel("Latency (s)")
+    axis.set_ylabel("Field accuracy vs. gold")
     axis.legend()
-    _set_plot_title(axis, dry_run=dry_run, preliminary=preliminary)
-    figure.tight_layout()
-    figure.savefig(runs_path, dpi=120)
-    plt.close(figure)
+    _save_plot(
+        figure,
+        axis,
+        runs_path,
+        _plot_title(
+            "Latency vs. field accuracy per document run",
+            dry_run=dry_run,
+            preliminary=preliminary,
+        ),
+    )
     return front
 
 
@@ -356,18 +368,22 @@ def _fmt_delta(value: float | None) -> str:
 
 
 def _fmt_cost_ratio(cost: float | None, baseline: float | None) -> str:
-    """Cost p50 as a multiple of the baseline, e.g. 0.05× (20× cheaper)."""
+    """Cost p50 as a multiple of the baseline, e.g. 0.05× (20× cheaper).
+
+    The displayed ratio is rounded. The cheaper or more-expensive factor
+    uses the unrounded costs.
+    """
     if cost is None or baseline is None or baseline <= 0 or cost <= 0:
         return "—"
-    shown = f"{cost / baseline:.2f}"
+    ratio = cost / baseline
+    shown = f"{ratio:.2f}"
     if shown == "0.00":
-        shown = f"{cost / baseline:.3g}"
-    shown_value = float(shown)
-    if shown_value == 1:
+        shown = f"{ratio:.3g}"
+    if float(shown) == 1:
         return "1.00×"
-    if shown_value < 1:
-        return f"{shown}× ({_fmt_times(1 / shown_value)}× cheaper)"
-    return f"{shown}× ({_fmt_times(shown_value)}× more expensive)"
+    if ratio < 1:
+        return f"{shown}× ({_fmt_times(baseline / cost)}× cheaper)"
+    return f"{shown}× ({_fmt_times(ratio)}× more expensive)"
 
 
 def _fmt_times(value: float) -> str:
@@ -377,19 +393,45 @@ def _fmt_times(value: float) -> str:
     return f"{value:.1f}"
 
 
-def _plot_title(*, dry_run: bool, preliminary: bool) -> str:
-    parts: list[str] = []
+_PAPER = "white"
+_INK = "black"
+
+
+def _new_figure():
+    import matplotlib.pyplot as plt
+
+    figure, axis = plt.subplots(figsize=(7.0, 4.5), layout="constrained")
+    figure.patch.set_facecolor(_PAPER)
+    axis.set_facecolor(_PAPER)
+    return figure, axis
+
+
+def _save_plot(figure, axis, path: Path, title: str) -> None:
+    import matplotlib.pyplot as plt
+
+    axis.xaxis.label.set_color(_INK)
+    axis.yaxis.label.set_color(_INK)
+    axis.tick_params(colors=_INK)
+    for spine in axis.spines.values():
+        spine.set_edgecolor(_INK)
+    for text in axis.texts:
+        text.set_color(_INK)
+    legend = axis.get_legend()
+    if legend is not None:
+        for text in legend.get_texts():
+            text.set_color(_INK)
+    figure.suptitle(title, color=_INK)
+    figure.savefig(path, dpi=120, facecolor=_PAPER, transparent=False)
+    plt.close(figure)
+
+
+def _plot_title(base: str, *, dry_run: bool, preliminary: bool) -> str:
+    parts = [base]
     if dry_run:
         parts.append("DRY RUN – synthetic data")
     if preliminary:
         parts.append("preliminary")
     return " — ".join(parts)
-
-
-def _set_plot_title(axis, *, dry_run: bool, preliminary: bool) -> None:
-    title = _plot_title(dry_run=dry_run, preliminary=preliminary)
-    if title:
-        axis.set_title(title)
 
 
 def _subtract(left: float | None, right: float | None) -> float | None:

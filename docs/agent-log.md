@@ -130,3 +130,34 @@ is `localhost:8080` so Dockware writes the browser origin into the shop
 `custom/apps` while it starts. Shopware's QuerySigner signs the iframe
 query after it adds its own parameters, so the iframe URL this app
 returns is unsigned.
+
+## M5
+
+Times are Europe/Berlin on 2026-12-01. The milestone took 1 hour
+52 minutes, from 14:54 to 16:46.
+
+- 14:54 — M5 requested (plan first).
+- 14:59 — plan approved.
+- 15:03 — implementation started.
+- 15:53 — runner, reviewed gold set, and the first live report committed.
+- 16:46 — pull request merged.
+
+v1: the errors in `manufacturer` and `model_name` were specification
+gaps, not model errors. The prompt asked for the manufacturer, and
+every arm returned the legal company name "JURA Elektroapparate AG".
+The multi-model manuals (E8/E80/E800, A9/A900) do not name the target
+variant; that variant is only in `sources.md`. Numeric fields were
+correct for every arm. This was found through the classified review
+file.
+
+v2 was discarded and is only in git history. The fixed prompt used
+"JURA, Siemens" as examples, and both are gold answers. Sonnet returned
+"Siemens" with empty evidence for `bosch_tie20301`. The report had no
+hallucination rate, and that manufacturer field is uncertain, so the
+value stayed invisible. It was found by reading the raw results, not
+by the report or the tests.
+
+v3: the first hallucination rate mixed stitched quotes with invented
+values. It was split into unsupported evidence and hallucinations.
+Stitched fragments must lie within 300 characters. The same run was
+rescored without model calls.

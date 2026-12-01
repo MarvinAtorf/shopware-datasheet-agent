@@ -549,6 +549,43 @@ def test_report_states_cost_as_a_ratio_and_accuracy_as_a_difference(tmp_path: Pa
     assert "+0.020" not in text
 
 
+def test_cost_factor_uses_the_unrounded_costs(tmp_path: Path) -> None:
+    prices = load_prices(_write_prices(tmp_path / "pricing.yaml"))
+    text = render_report(
+        stats=[
+            _stats("sonnet", 1.0, 0.018130),
+            _stats("haiku", 1.0, 0.001016),
+        ],
+        field_names=[],
+        unreviewed_names=[],
+        preliminary=False,
+        dry_run=False,
+        winner=None,
+        no_winner_reason="dry run",
+        prices=prices,
+        arm_models={
+            "sonnet": "claude-sonnet-5-5",
+            "haiku": "claude-haiku-5-5",
+        },
+        api_failures=[],
+        hallucinations=[],
+        unsupported=[],
+        pareto_image=None,
+        runs_image=None,
+    )
+
+    assert _field_row(text, "haiku")[-1] == "0.06× (17.8× cheaper)"
+
+
+def _titled(base: str, *, dry_run: bool, preliminary: bool) -> str:
+    parts = [base]
+    if dry_run:
+        parts.append("DRY RUN – synthetic data")
+    if preliminary:
+        parts.append("preliminary")
+    return " — ".join(parts)
+
+
 def test_plot_titles_mark_dry_run_and_preliminary(tmp_path: Path, monkeypatch) -> None:
     pytest.importorskip("matplotlib")
     import matplotlib.pyplot as plt
@@ -557,18 +594,18 @@ def test_plot_titles_mark_dry_run_and_preliminary(tmp_path: Path, monkeypatch) -
     original = plt.Figure.savefig
 
     def save(self, *args, **kwargs):
-        captured.append(self.axes[0].get_title())
+        captured.append(self.get_suptitle())
         return original(self, *args, **kwargs)
 
     monkeypatch.setattr(plt.Figure, "savefig", save)
     stats = [_stats("sonnet", 1.0, 0.02), _stats("haiku", 0.5, 0.001)]
     cases = (
-        (True, False, "DRY RUN – synthetic data"),
-        (False, True, "preliminary"),
-        (True, True, "DRY RUN – synthetic data — preliminary"),
-        (False, False, ""),
+        (True, False),
+        (False, True),
+        (True, True),
+        (False, False),
     )
-    for dry_run, preliminary, title in cases:
+    for dry_run, preliminary in cases:
         captured.clear()
         write_plots(
             tmp_path / "pareto.png",
@@ -579,7 +616,48 @@ def test_plot_titles_mark_dry_run_and_preliminary(tmp_path: Path, monkeypatch) -
             dry_run=dry_run,
             preliminary=preliminary,
         )
-        assert captured == [title, title]
+        assert captured == [
+            _titled(
+                "Cost vs. field accuracy per arm",
+                dry_run=dry_run,
+                preliminary=preliminary,
+            ),
+            _titled(
+                "Latency vs. field accuracy per document run",
+                dry_run=dry_run,
+                preliminary=preliminary,
+            ),
+        ]
+
+
+def test_plots_have_an_opaque_white_background(tmp_path: Path) -> None:
+    pytest.importorskip("matplotlib")
+    import matplotlib.image as mpimg
+
+    pareto = tmp_path / "pareto.png"
+    runs = tmp_path / "runs.png"
+    write_plots(
+        pareto,
+        runs,
+        [_stats("sonnet", 1.0, 0.02), _stats("haiku", 0.5, 0.001)],
+        [],
+        "USD",
+        dry_run=False,
+        preliminary=False,
+    )
+    for path in (pareto, runs):
+        image = mpimg.imread(path)
+        assert image.ndim == 3
+        assert image.shape[2] in (3, 4)
+        for corner in (
+            image[0, 0],
+            image[0, -1],
+            image[-1, 0],
+            image[-1, -1],
+        ):
+            assert all(channel >= 0.99 for channel in corner[:3])
+            if image.shape[2] == 4:
+                assert corner[3] >= 0.99
 
 
 def test_dry_run_writes_only_inside_the_run_directory(tmp_path: Path) -> None:

@@ -8,8 +8,8 @@ None.
 | arm | parse rate | field accuracy | hallucination rate | unsupported evidence | cost p50 (USD) | cost p95 (USD) | stability | accuracy vs sonnet | cost p50 vs sonnet |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | sonnet | 1.000 | 1.000 | 0.000 | 0.011 | 0.018130 | 0.076746 | 1.000 | — | — |
-| haiku | 1.000 | 1.000 | 0.000 | 0.033 | 0.001016 | 0.004094 | 1.000 | +0.000 | 0.06× (16.7× cheaper) |
-| haiku-fewshot | 1.000 | 1.000 | 0.000 | 0.022 | 0.001336 | 0.004352 | 1.000 | +0.000 | 0.07× (14.3× cheaper) |
+| haiku | 1.000 | 1.000 | 0.000 | 0.033 | 0.001016 | 0.004094 | 1.000 | +0.000 | 0.06× (17.8× cheaper) |
+| haiku-fewshot | 1.000 | 1.000 | 0.000 | 0.022 | 0.001336 | 0.004352 | 1.000 | +0.000 | 0.07× (13.6× cheaper) |
 
 ## Field accuracy
 
