@@ -311,6 +311,9 @@ v2 was discarded because the manufacturer prompt named gold brands (JURA,
 Siemens) and the report had no hallucination rate, so Sonnet returned
 Siemens with empty evidence on bosch_tie20301.
 
+The first hallucination count mixed stitched quotes with invented values,
+and rescoring splits unsupported evidence from hallucinations.
+
 v1 is [evals/history/v1/report.md](evals/history/v1/report.md). v3 is the
 current [evals/report.md](evals/report.md).
 

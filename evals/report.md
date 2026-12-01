@@ -5,11 +5,11 @@ None.
 
 ## Gates
 
-| arm | parse rate | field accuracy | hallucination rate | cost p50 (USD) | cost p95 (USD) | stability | accuracy vs sonnet | cost p50 vs sonnet |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| sonnet | 1.000 | 1.000 | 0.022 | 0.018130 | 0.076746 | 1.000 | — | — |
-| haiku | 1.000 | 1.000 | 0.033 | 0.001016 | 0.004094 | 1.000 | +0.000 | 0.06× (16.7× cheaper) |
-| haiku-fewshot | 1.000 | 1.000 | 0.026 | 0.001336 | 0.004352 | 1.000 | +0.000 | 0.07× (14.3× cheaper) |
+| arm | parse rate | field accuracy | hallucination rate | unsupported evidence | cost p50 (USD) | cost p95 (USD) | stability | accuracy vs sonnet | cost p50 vs sonnet |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| sonnet | 1.000 | 1.000 | 0.000 | 0.011 | 0.018130 | 0.076746 | 1.000 | — | — |
+| haiku | 1.000 | 1.000 | 0.000 | 0.033 | 0.001016 | 0.004094 | 1.000 | +0.000 | 0.06× (16.7× cheaper) |
+| haiku-fewshot | 1.000 | 1.000 | 0.000 | 0.022 | 0.001336 | 0.004352 | 1.000 | +0.000 | 0.07× (14.3× cheaper) |
 
 ## Field accuracy
 
@@ -28,14 +28,15 @@ None.
 
 ## Hallucinations
 
+None.
+
+## Unsupported evidence
+
 | arm | document | run | field | value |
 | --- | --- | --- | --- | --- |
 | sonnet | delonghi_ecam29x.pdf | 1 | has_grinder | true |
 | sonnet | delonghi_ecam29x.pdf | 2 | has_grinder | true |
 | sonnet | delonghi_ecam29x.pdf | 3 | has_grinder | true |
-| sonnet | jura_a9_a900.pdf | 1 | water_tank_liters | 1.1 |
-| sonnet | jura_a9_a900.pdf | 2 | water_tank_liters | 1.1 |
-| sonnet | jura_a9_a900.pdf | 3 | water_tank_liters | 1.1 |
 | haiku | delonghi_ecam29x.pdf | 1 | has_grinder | true |
 | haiku | delonghi_ecam29x.pdf | 2 | has_grinder | true |
 | haiku | delonghi_ecam29x.pdf | 3 | has_grinder | true |
@@ -51,7 +52,6 @@ None.
 | haiku-fewshot | jura_a9_a900.pdf | 2 | has_grinder | true |
 | haiku-fewshot | jura_a9_a900.pdf | 3 | water_tank_liters | 1.1 |
 | haiku-fewshot | jura_a9_a900.pdf | 3 | has_grinder | true |
-| haiku-fewshot | melitta_avanza_f270-100.pdf | 2 | has_grinder | true |
 
 ## Pareto
 
