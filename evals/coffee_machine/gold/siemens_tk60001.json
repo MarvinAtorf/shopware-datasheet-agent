@@ -1,0 +1,59 @@
+{
+  "document": "siemens_tk60001.pdf",
+  "category": "coffee_machine",
+  "target_variant": "TK60001",
+  "reviewed": true,
+  "labelled_by": "Claude Opus 5.5 (high), human-reviewed",
+  "fields": {
+    "power_watts": {
+      "value": 1400,
+      "evidence": "Anschlusswert (W) : 1400"
+    },
+    "water_tank_liters": {
+      "value": 1.8,
+      "evidence": "Wassertank abnehmbar: 1.8 Liter"
+    },
+    "has_grinder": {
+      "value": true,
+      "evidence": "Mahlwerk mit Vorratsbehälter für Frischbohnen (ca. 250g)"
+    },
+    "pump_pressure_bar": {
+      "value": 15,
+      "evidence": "15 bar Thermoblock-Pumpen-System"
+    },
+    "width_mm": {
+      "value": 305,
+      "evidence": "Abmessungen des Gerätes (mm) : 342 x 305 x 482"
+    },
+    "height_mm": {
+      "value": 342,
+      "evidence": "Abmessungen des Gerätes (mm) : 342 x 305 x 482"
+    },
+    "depth_mm": {
+      "value": 482,
+      "evidence": "Abmessungen des Gerätes (mm) : 342 x 305 x 482"
+    },
+    "weight_kg": {
+      "value": 12.149,
+      "evidence": "Nettogewicht (kg) : 12,149"
+    },
+    "manufacturer": {
+      "value": "Siemens",
+      "evidence": "(logo only, not in the text layer)"
+    },
+    "model_name": {
+      "value": "TK60001",
+      "evidence": "TK60001"
+    }
+  },
+  "uncertain_fields": {
+    "width_mm": "No axis order printed; H x W x D assumed from other BSH sheets.",
+    "height_mm": "No axis order printed; H x W x D assumed from other BSH sheets.",
+    "depth_mm": "No axis order printed; H x W x D assumed from other BSH sheets.",
+    "manufacturer": "logo only"
+  },
+  "notes": [
+    "Trap: '12,149' kg has one separator and three digits (12.149 vs 12149).",
+    "Trap: packed dimensions and gross weight 13,3 kg follow the device values."
+  ]
+}

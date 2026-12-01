@@ -1,0 +1,53 @@
+{
+  "document": "jura_a9_a900.pdf",
+  "category": "coffee_machine",
+  "target_variant": "A9",
+  "reviewed": true,
+  "labelled_by": "Claude Opus 5.5 (high), human-reviewed",
+  "fields": {
+    "power_watts": {
+      "value": 1450,
+      "evidence": "Leistung 1450 W"
+    },
+    "water_tank_liters": {
+      "value": 1.1,
+      "evidence": "Fassungsvermögen Wassertank (ohne Filter) 1,1 l"
+    },
+    "has_grinder": {
+      "value": true,
+      "evidence": "Mahlwerk einstellen"
+    },
+    "pump_pressure_bar": {
+      "value": 15,
+      "evidence": "Pumpendruck statisch max. 15 bar"
+    },
+    "width_mm": {
+      "value": 239,
+      "evidence": "Maße (B × H × T) 23,9 × 32,3 × 44,5 cm"
+    },
+    "height_mm": {
+      "value": 323,
+      "evidence": "Maße (B × H × T) 23,9 × 32,3 × 44,5 cm"
+    },
+    "depth_mm": {
+      "value": 445,
+      "evidence": "Maße (B × H × T) 23,9 × 32,3 × 44,5 cm"
+    },
+    "weight_kg": {
+      "value": 10.9,
+      "evidence": "Gewicht ca. 10,9 kg"
+    },
+    "manufacturer": {
+      "value": "JURA",
+      "evidence": "JURA"
+    },
+    "model_name": {
+      "value": "A9",
+      "evidence": "Bedienungsanleitung A9/A900"
+    }
+  },
+  "uncertain_fields": {},
+  "notes": [
+    "Multilingual manual; the two-column layout splits the data table (label and value can land on different lines)."
+  ]
+}

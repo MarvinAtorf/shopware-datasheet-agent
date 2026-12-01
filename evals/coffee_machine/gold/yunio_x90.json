@@ -1,0 +1,55 @@
+{
+  "document": "yunio_x90.pdf",
+  "category": "coffee_machine",
+  "target_variant": "X90",
+  "reviewed": true,
+  "labelled_by": "Claude Opus 5.5 (high), human-reviewed",
+  "fields": {
+    "power_watts": {
+      "value": 2700,
+      "evidence": "Power at 220–240 V (Watts) 2.700"
+    },
+    "water_tank_liters": {
+      "value": 4,
+      "evidence": "Water tank capacity (liters) 4"
+    },
+    "has_grinder": {
+      "value": true,
+      "evidence": "Grinder 1"
+    },
+    "pump_pressure_bar": {
+      "value": null,
+      "evidence": ""
+    },
+    "width_mm": {
+      "value": 340,
+      "evidence": "Width (mm) 340"
+    },
+    "height_mm": {
+      "value": 620,
+      "evidence": "Height (mm) 620"
+    },
+    "depth_mm": {
+      "value": 545,
+      "evidence": "Depth (mm) 545"
+    },
+    "weight_kg": {
+      "value": 26,
+      "evidence": "Weight (kg) 26"
+    },
+    "manufacturer": {
+      "value": "Yunio",
+      "evidence": "Yunio X90"
+    },
+    "model_name": {
+      "value": "X90",
+      "evidence": "Leaflet X90"
+    }
+  },
+  "uncertain_fields": {},
+  "notes": [
+    "Trap: '2.700' Watts uses a dot as thousands separator.",
+    "Trap: accessory units SC10, SC12 and the cup warmer list their own heights, widths and depths below the machine.",
+    "No pump pressure in the document: must be null."
+  ]
+}

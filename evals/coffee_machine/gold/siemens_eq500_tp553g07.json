@@ -1,0 +1,58 @@
+{
+  "document": "siemens_eq500_tp553g07.pdf",
+  "category": "coffee_machine",
+  "target_variant": "TP553G07",
+  "reviewed": true,
+  "labelled_by": "Claude Opus 5.5 (high), human-reviewed",
+  "fields": {
+    "power_watts": {
+      "value": 1500,
+      "evidence": "Connection Rating: ........ 1500 W"
+    },
+    "water_tank_liters": {
+      "value": 1.8,
+      "evidence": "1.8 l removable water tank"
+    },
+    "has_grinder": {
+      "value": true,
+      "evidence": "ceramDrive – high-quality grinder made of wear-resistant ceramic"
+    },
+    "pump_pressure_bar": {
+      "value": 15,
+      "evidence": "water pump with 15 bar pressure"
+    },
+    "width_mm": {
+      "value": 272,
+      "evidence": "Dimensions: ........ 378x272x472 mm"
+    },
+    "height_mm": {
+      "value": 378,
+      "evidence": "Dimensions: ........ 378x272x472 mm"
+    },
+    "depth_mm": {
+      "value": 472,
+      "evidence": "Dimensions: ........ 378x272x472 mm"
+    },
+    "weight_kg": {
+      "value": 8.1,
+      "evidence": "Weight: ........ 8.1 kg"
+    },
+    "manufacturer": {
+      "value": "Siemens",
+      "evidence": "thanks to Siemens design"
+    },
+    "model_name": {
+      "value": "TP553G07",
+      "evidence": "TP553G07"
+    }
+  },
+  "uncertain_fields": {
+    "width_mm": "No axis order printed for the device; only the packed dimensions say HxWxD. H x W x D assumed.",
+    "height_mm": "No axis order printed for the device; only the packed dimensions say HxWxD. H x W x D assumed.",
+    "depth_mm": "No axis order printed for the device; only the packed dimensions say HxWxD. H x W x D assumed."
+  },
+  "notes": [
+    "Traps: packed dimensions (HxWxD 505x360x420) and gross weight 9.7 kg follow the device values.",
+    "Unlabelled 'Weight' is the device weight (gross weight is listed separately)."
+  ]
+}
