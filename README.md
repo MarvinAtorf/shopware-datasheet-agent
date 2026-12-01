@@ -296,3 +296,17 @@ uv run --group evals python -m evals.runner \
 
 That command spends nothing on the Messages API. A live run of the same
 matrix, without `--dry-run`, is about $1–$3.
+
+## Iteration
+
+The first run found specification gaps, not model errors. Numeric fields
+were correct for all arms in both runs.
+
+v1 is [evals/history/v1/report.md](evals/history/v1/report.md). v2 is the
+current [evals/report.md](evals/report.md).
+
+| arm | field accuracy v1 | field accuracy v2 | manufacturer v1 | manufacturer v2 | model_name v1 | model_name v2 | cost p50 v1 (USD) | cost p50 v2 (USD) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| sonnet | 0.946 | 1.000 | 0.714 | 1.000 | 0.750 | 1.000 | 0.018110 | 0.018064 |
+| haiku | 0.932 | 1.000 | 0.571 | 1.000 | 0.750 | 1.000 | 0.000930 | 0.001009 |
+| haiku-fewshot | 0.950 | 1.000 | 0.762 | 1.000 | 0.750 | 1.000 | 0.001329 | 0.001365 |

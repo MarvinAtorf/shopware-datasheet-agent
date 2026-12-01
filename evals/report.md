@@ -7,9 +7,9 @@ None.
 
 | arm | parse rate | field accuracy | cost p50 (USD) | cost p95 (USD) | stability | accuracy vs sonnet | cost p50 vs sonnet |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| sonnet | 1.000 | 0.946 | 0.018110 | 0.076776 | 1.000 | — | — |
-| haiku | 1.000 | 0.932 | 0.000930 | 0.004158 | 1.000 | -0.014 | 0.05× (20× cheaper) |
-| haiku-fewshot | 1.000 | 0.950 | 0.001329 | 0.004332 | 0.982 | +0.005 | 0.07× (14.3× cheaper) |
+| sonnet | 1.000 | 1.000 | 0.018064 | 0.076830 | 1.000 | — | — |
+| haiku | 1.000 | 1.000 | 0.001009 | 0.004093 | 1.000 | +0.000 | 0.06× (16.7× cheaper) |
+| haiku-fewshot | 1.000 | 1.000 | 0.001365 | 0.004390 | 1.000 | +0.000 | 0.08× (12.5× cheaper) |
 
 ## Field accuracy
 
@@ -23,16 +23,16 @@ None.
 | height_mm | 1.000 | 1.000 | 1.000 |
 | depth_mm | 1.000 | 1.000 | 1.000 |
 | weight_kg | 1.000 | 1.000 | 1.000 |
-| manufacturer | 0.714 | 0.571 | 0.762 |
-| model_name | 0.750 | 0.750 | 0.750 |
+| manufacturer | 1.000 | 1.000 | 1.000 |
+| model_name | 1.000 | 1.000 | 1.000 |
 
 ## Pareto
 
 | arm | field accuracy | cost p50 (USD) | cost p95 (USD) | latency p50 (s) | latency p95 (s) | on front |
 | --- | --- | --- | --- | --- | --- | --- |
-| sonnet | 0.946 | 0.018110 | 0.076776 | 5.381075 | 6.230116 | no |
-| haiku | 0.932 | 0.000930 | 0.004158 | 4.582424 | 6.302832 | yes |
-| haiku-fewshot | 0.950 | 0.001329 | 0.004332 | 5.324167 | 7.136725 | yes |
+| sonnet | 1.000 | 0.018064 | 0.076830 | 5.452232 | 6.334711 | no |
+| haiku | 1.000 | 0.001009 | 0.004093 | 4.013633 | 6.812434 | yes |
+| haiku-fewshot | 1.000 | 0.001365 | 0.004390 | 5.839563 | 7.524924 | no |
 
 ![Pareto](report/pareto.png)
 
@@ -53,4 +53,4 @@ None.
 
 None.
 
-Winner: haiku-fewshot.
+Winner: haiku.
