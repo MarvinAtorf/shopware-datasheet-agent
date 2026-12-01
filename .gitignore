@@ -8,6 +8,10 @@ __pycache__/
 .pytest_cache/
 *.egg-info/
 evals/**/*.pdf
+evals/results/
 uploads/
 data/
 build/
+
+# macOS
+.DS_Store

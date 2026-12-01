@@ -36,7 +36,7 @@ fields:
     model_name = schema["fields"][-2]
     assert model_name["name"] == "model_name"
     assert model_name["description"] == (
-        "Model name exactly as printed, without the manufacturer name"
+        "Model code (type number) exactly as printed, without manufacturer or series name"
     )
     assert schema["fields"][-1]["description"].startswith("Product description")
 

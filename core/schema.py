@@ -18,7 +18,7 @@ COMMON_FIELDS = (
     {
         "name": "model_name",
         "type": "str",
-        "description": "Model name exactly as printed, without the manufacturer name",
+        "description": "Model code (type number) exactly as printed, without manufacturer or series name",
     },
     {
         "name": "description",

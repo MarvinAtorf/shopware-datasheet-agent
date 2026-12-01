@@ -1,0 +1,802 @@
+"""Eval scoring, prices, resume, and the dry-run report. No live API calls."""
+
+import json
+from decimal import Decimal
+from pathlib import Path
+
+import httpx
+import pytest
+import respx
+
+from core.models import build_extraction_model
+from core.schema import load_category_schema
+from evals.gold import (
+    DRAFT_LABEL,
+    REVIEWED_LABEL,
+    GoldDocument,
+    GoldError,
+    GoldField,
+    load_fewshot,
+    load_gold,
+)
+from evals.pareto import ParetoPoint, pareto_front
+from evals.pricing import PricingError, call_cost, load_prices, select_tier
+from evals.records import StoredRun
+from evals.report import render_report, write_plots, write_review
+from evals.runner import _winner, run_evaluation
+from evals.score import ArmStats, judgements_for, summarize, values_match
+from extraction.anthropic import API_URL, AnthropicClient, ExtractionError
+from extraction.prompt import build_prompt
+from extraction.result import ExtractionResult, ExtractionUsage
+
+REPO = Path(__file__).resolve().parents[1]
+
+WIDGET_SCHEMA = """
+category: widget
+label: Widget
+fields:
+  - name: weight_grams
+    type: int
+    unit: g
+    description: Weight
+"""
+
+PRICES = """
+source_url: https://example.test/pricing
+retrieved: 2026-12-01
+currency: USD
+models:
+  claude-sonnet-5-5:
+    tiers:
+      - max_input_tokens: null
+        input: 2
+        output: 10
+  claude-haiku-5-5:
+    tiers:
+      - max_input_tokens: 100000
+        input: 0.10
+        output: 0.50
+      - max_input_tokens: null
+        input: 0.50
+        output: 2.50
+"""
+
+SCHEMA = {
+    "category": "widget",
+    "fields": [
+        {"name": "weight_grams", "type": "int"},
+        {"name": "manufacturer", "type": "str"},
+        {"name": "model_name", "type": "str"},
+        {"name": "description", "type": "str"},
+    ],
+}
+
+
+def test_strings_fold_apostrophes_and_numbers_use_two_percent() -> None:
+    curly = "De\u2019Longhi"
+    opening = "De\u2018Longhi"
+    assert values_match("str", curly, "De'Longhi")
+    assert values_match("str", opening, "de'longhi")
+    assert values_match("str", "A  B", "a b")
+    assert not values_match("str", "DeLonghi", "De'Longhi")
+    assert values_match("int", 102, 100)
+    assert not values_match("int", 103, 100)
+    assert values_match("float", 0, 0)
+    assert values_match("float", 0.0, 0)
+    assert not values_match("int", 1, 0)
+    assert values_match("str", None, None)
+    assert not values_match("str", "", None)
+    assert not values_match("int", 0, None)
+    assert not values_match("str", None, "x")
+    assert values_match("bool", True, True)
+    assert not values_match("bool", False, True)
+    assert not values_match("bool", 1, True)
+
+
+def test_uncertain_fields_and_description_are_not_scored() -> None:
+    gold = _gold(uncertain={"manufacturer": "logo only"})
+    judged = judgements_for(
+        SCHEMA,
+        gold,
+        {
+            "weight_grams": 102,
+            "manufacturer": "Other",
+            "model_name": "w1",
+            "description": "different",
+        },
+        "ok",
+    )
+
+    assert [item.name for item in judged] == ["weight_grams", "model_name"]
+    assert all(item.correct for item in judged)
+
+
+def test_unreviewed_gold_is_listed_and_scored_only_when_requested(tmp_path: Path) -> None:
+    pytest.importorskip("matplotlib")
+    root = _build_tree(tmp_path / "off", reviewed=False)
+    report = _read_report(
+        run_evaluation(
+            root=root,
+            category="widget",
+            run_id="off",
+            include_unreviewed=False,
+            dry_run=True,
+            client_factory=_forbid_client,
+        )
+    )
+
+    assert "widget.json" in report
+    assert "preliminary" not in report.lower()
+    assert "cost p50 (USD)" in report
+    assert "cost p95 (USD)" in report
+    assert "latency p50 (s)" in report
+    assert "latency p95 (s)" in report
+    assert "cheaper" not in report
+    assert _field_row(report, "model_name") == ["model_name", "—", "—", "—"]
+
+    flagged = tmp_path / "on"
+    root = _build_tree(flagged, reviewed=False)
+    report = _read_report(
+        run_evaluation(
+            root=root,
+            category="widget",
+            run_id="on",
+            include_unreviewed=True,
+            dry_run=True,
+            client_factory=_forbid_client,
+        )
+    )
+
+    assert "preliminary" in report.lower()
+    assert "× cheaper" in report
+    assert _field_row(report, "haiku")[-1].endswith("× cheaper)")
+    assert _field_row(report, "model_name") == ["model_name", "1.000", "0.000", "1.000"]
+    assert _field_row(report, "manufacturer") == ["manufacturer", "1.000", "1.000", "0.000"]
+    assert "| description |" not in report
+
+
+def test_fewshot_document_in_gold_fails_before_results(tmp_path: Path) -> None:
+    root = _build_tree(
+        tmp_path,
+        document="delonghi_esam3000b.pdf",
+        fewshot_document="delonghi_esam3000b.pdf",
+    )
+
+    with pytest.raises(GoldError, match="delonghi_esam3000b.pdf"):
+        run_evaluation(
+            root=root,
+            category="widget",
+            run_id="leak",
+            include_unreviewed=True,
+            dry_run=True,
+        )
+
+    assert not (root / "evals" / "results").exists()
+
+
+def test_pareto_front_drops_dominated_points() -> None:
+    front = pareto_front(
+        [
+            ParetoPoint("cheap", 0.4, 1),
+            ParetoPoint("good", 0.9, 5),
+            ParetoPoint("mid", 0.4, 5),
+        ]
+    )
+
+    assert [point.arm for point in front] == ["cheap", "good"]
+
+
+def test_cost_bills_output_tokens_once_and_selects_the_tier(tmp_path: Path) -> None:
+    prices = load_prices(_write_prices(tmp_path / "pricing.yaml"))
+    billed = call_cost(prices, "claude-sonnet-5-5", 1000, 348)
+    expected = (Decimal(1000) * Decimal(2) + Decimal(348) * Decimal(10)) / Decimal(1_000_000)
+    doubled = (Decimal(1000) * Decimal(2) + Decimal(348 + 312) * Decimal(10)) / Decimal(1_000_000)
+
+    assert billed == expected
+    assert billed != doubled
+    haiku = prices.models["claude-haiku-5-5"]
+    assert select_tier(haiku, 100_000) == haiku.tiers[0]
+    assert select_tier(haiku, 100_001) == haiku.tiers[1]
+    assert call_cost(prices, "claude-haiku-5-5", 100_000, 10) < call_cost(
+        prices, "claude-haiku-5-5", 100_001, 10
+    )
+
+
+def test_missing_model_fails_before_results_are_written(tmp_path: Path) -> None:
+    root = _build_tree(tmp_path, pricing=PRICES.replace("claude-haiku-5-5", "claude-missing"))
+
+    with pytest.raises(PricingError, match="claude-haiku-5-5"):
+        run_evaluation(
+            root=root,
+            category="widget",
+            run_id="prices",
+            include_unreviewed=True,
+            dry_run=True,
+        )
+
+    results = root / "evals" / "results"
+    assert not results.exists() or list(results.rglob("results.jsonl")) == []
+
+
+def test_resume_reruns_api_failures_and_skips_ok_and_model(tmp_path: Path) -> None:
+    pytest.importorskip("matplotlib")
+    root = _build_tree(tmp_path, reviewed=True)
+    run_dir = root / "evals" / "results" / "resume"
+    run_dir.mkdir(parents=True)
+    document = "widget.pdf"
+    seeded = [
+        _stored("sonnet", document, 1, ok=True, values=_values(100), cost_usd=0.01),
+        _stored("sonnet", document, 2, ok=False, error_kind="model", error="schema"),
+        _stored("sonnet", document, 3, ok=False, error_kind="api", error="overloaded"),
+    ]
+    jsonl = run_dir / "results.jsonl"
+    jsonl.write_text(
+        "".join(json.dumps(record.to_json()) + "\n" for record in seeded),
+        encoding="utf-8",
+    )
+    counts: dict[str, int] = {}
+
+    run_evaluation(
+        root=root,
+        category="widget",
+        run_id="resume",
+        include_unreviewed=False,
+        dry_run=False,
+        runs=3,
+        client_factory=lambda model: _Recorder(model, counts),
+    )
+
+    assert counts["claude-sonnet-5-5"] == 1
+    assert counts["claude-haiku-5-5"] == 6
+    rows = [json.loads(line) for line in jsonl.read_text(encoding="utf-8").splitlines()]
+    sonnet = [row for row in rows if row["arm"] == "sonnet"]
+    assert [row["run"] for row in sonnet if row["run"] == 1] == [1]
+    assert [row for row in sonnet if row["run"] == 3][-1]["ok"] is True
+
+
+def test_gate_report_counts_model_failures_and_lists_api_failures(tmp_path: Path) -> None:
+    prices = load_prices(_write_prices(tmp_path / "pricing.yaml"))
+    gold = _gold()
+    records = [
+        _stored("sonnet", gold.document, 1, ok=True, values=_values(100)),
+        _stored("sonnet", gold.document, 2, ok=True, values=_values(100)),
+        _stored("sonnet", gold.document, 3, ok=False, error_kind="model", error="no tool call"),
+        _stored("sonnet", gold.document, 4, ok=False, error_kind="api", error="overloaded"),
+    ]
+    stats = summarize(["sonnet", "haiku"], [gold], records, SCHEMA)
+
+    assert stats[0].parse_rate == pytest.approx(2 / 3)
+    assert stats[1].parse_rate is None
+    text = render_report(
+        stats=stats,
+        field_names=["weight_grams", "manufacturer", "model_name"],
+        unreviewed_names=[],
+        preliminary=False,
+        dry_run=False,
+        winner="sonnet",
+        no_winner_reason=None,
+        prices=prices,
+        arm_models={"sonnet": "claude-sonnet-5-5", "haiku": "claude-haiku-5-5"},
+        api_failures=[records[3]],
+        pareto_image=None,
+        runs_image=None,
+    )
+
+    assert "0.667" in text
+    assert "overloaded" in text
+    assert "cost p50 (USD)" in text
+    assert "cost p95 (USD)" in text
+    assert "latency p50 (s)" in text
+    assert "latency p95 (s)" in text
+    assert _field_row(text, "sonnet")[-1] == "—"
+    assert "| field | sonnet | haiku |" in text
+    assert "| weight_grams |" in text
+    assert "| manufacturer |" in text
+    assert "| model_name |" in text
+    assert "| description |" not in text
+
+
+def test_report_states_cost_as_a_ratio_and_accuracy_as_a_difference(tmp_path: Path) -> None:
+    prices = load_prices(_write_prices(tmp_path / "pricing.yaml"))
+    text = render_report(
+        stats=[
+            _stats("sonnet", 1.0, 0.02),
+            _stats("haiku", 0.9, 0.001),
+            _stats("haiku-fewshot", 0.8, 0.04),
+        ],
+        field_names=[],
+        unreviewed_names=[],
+        preliminary=False,
+        dry_run=False,
+        winner=None,
+        no_winner_reason="dry run",
+        prices=prices,
+        arm_models={
+            "sonnet": "claude-sonnet-5-5",
+            "haiku": "claude-haiku-5-5",
+            "haiku-fewshot": "claude-haiku-5-5",
+        },
+        api_failures=[],
+        pareto_image=None,
+        runs_image=None,
+    )
+
+    assert _field_row(text, "sonnet")[-2:] == ["—", "—"]
+    assert _field_row(text, "haiku")[-2:] == ["-0.100", "0.05× (20× cheaper)"]
+    assert _field_row(text, "haiku-fewshot")[-2:] == ["-0.200", "2.00× (2× more expensive)"]
+    assert "-0.019" not in text
+    assert "+0.020" not in text
+
+
+def test_plot_titles_mark_dry_run_and_preliminary(tmp_path: Path, monkeypatch) -> None:
+    pytest.importorskip("matplotlib")
+    import matplotlib.pyplot as plt
+
+    captured: list[str] = []
+    original = plt.Figure.savefig
+
+    def save(self, *args, **kwargs):
+        captured.append(self.axes[0].get_title())
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(plt.Figure, "savefig", save)
+    stats = [_stats("sonnet", 1.0, 0.02), _stats("haiku", 0.5, 0.001)]
+    cases = (
+        (True, False, "DRY RUN – synthetic data"),
+        (False, True, "preliminary"),
+        (True, True, "DRY RUN – synthetic data — preliminary"),
+        (False, False, ""),
+    )
+    for dry_run, preliminary, title in cases:
+        captured.clear()
+        write_plots(
+            tmp_path / "pareto.png",
+            tmp_path / "runs.png",
+            stats,
+            [],
+            "USD",
+            dry_run=dry_run,
+            preliminary=preliminary,
+        )
+        assert captured == [title, title]
+
+
+def test_dry_run_writes_only_inside_the_run_directory(tmp_path: Path) -> None:
+    pytest.importorskip("matplotlib")
+    root = _build_tree(tmp_path)
+    report_md = root / "evals" / "report.md"
+    plot = root / "evals" / "report" / "pareto.png"
+    review = root / "evals" / "widget" / "review.csv"
+    report_md.write_text("CANARY-REPORT", encoding="utf-8")
+    plot.parent.mkdir(parents=True)
+    plot.write_bytes(b"CANARY-PLOT")
+    review.write_text("CANARY-REVIEW", encoding="utf-8")
+    source = (root / "evals" / "pricing.yaml").read_bytes()
+
+    report = run_evaluation(
+        root=root,
+        category="widget",
+        run_id="dry1",
+        include_unreviewed=True,
+        dry_run=True,
+        client_factory=_forbid_client,
+    )
+
+    assert report_md.read_text(encoding="utf-8") == "CANARY-REPORT"
+    assert plot.read_bytes() == b"CANARY-PLOT"
+    assert review.read_text(encoding="utf-8") == "CANARY-REVIEW"
+    assert not (root / "evals" / "report" / "runs.png").exists()
+    assert (root / "evals" / "pricing.yaml").read_bytes() == source
+    run_dir = root / "evals" / "results" / "dry1"
+    assert report == run_dir / "report.md"
+    assert report.read_text(encoding="utf-8").splitlines()[0].startswith(
+        "Gold labels were drafted by Claude Opus 5.5"
+    )
+    assert (run_dir / "pareto.png").read_bytes().startswith(b"\x89PNG")
+    assert (run_dir / "runs.png").read_bytes().startswith(b"\x89PNG")
+    assert (run_dir / "review.csv").is_file()
+    assert (run_dir / "pricing.yaml").read_bytes() == source
+    assert "https://example.test/pricing" in report.read_text(encoding="utf-8")
+
+    bare = _build_tree(tmp_path / "bare")
+    run_evaluation(
+        root=bare,
+        category="widget",
+        run_id="dry2",
+        include_unreviewed=True,
+        dry_run=True,
+        client_factory=_forbid_client,
+    )
+    assert not (bare / "evals" / "report.md").exists()
+    assert not (bare / "evals" / "report").exists()
+    assert not (bare / "evals" / "widget" / "review.csv").exists()
+    assert (bare / "evals" / "results" / "dry2" / "pareto.png").is_file()
+    assert (bare / "evals" / "results" / "dry2" / "runs.png").is_file()
+
+
+def test_review_file_keeps_an_existing_classification(tmp_path: Path) -> None:
+    path = tmp_path / "review.csv"
+    path.write_text(
+        "arm,document,run,field,gold,predicted,classification\n"
+        'haiku,widget.pdf,1,model_name,"W1","WRONG",regression\n',
+        encoding="utf-8",
+    )
+
+    write_review(
+        path,
+        [
+            {
+                "arm": "haiku",
+                "document": "widget.pdf",
+                "run": "1",
+                "field": "model_name",
+                "gold": '"W1"',
+                "predicted": '"WRONG"',
+                "classification": "",
+            }
+        ],
+    )
+
+    assert "regression" in path.read_text(encoding="utf-8")
+
+
+def test_winner_uses_accuracy_then_cost() -> None:
+    sonnet = _stats("sonnet", 0.9, 0.05)
+    haiku = _stats("haiku", 0.9, 0.01)
+    better = _stats("sonnet", 0.95, 0.20)
+
+    assert _winner([sonnet, haiku], allow=True) == "haiku"
+    assert _winner([better, haiku], allow=True) == "sonnet"
+    assert _winner([sonnet, haiku], allow=False) is None
+
+
+def test_prompt_includes_the_worked_example_only_when_given() -> None:
+    schema = {
+        "fields": [
+            {"name": "manufacturer", "type": "str", "description": "Manufacturer"},
+        ]
+    }
+    bare = build_prompt(schema, "Target text")
+    shown = build_prompt(
+        schema,
+        "Target text",
+        ("Example text", {"manufacturer": {"value": "Acme", "evidence": "Acme", "confidence": "high"}}),
+    )
+
+    assert "Worked example" not in bare
+    assert "Example text" in shown
+    assert shown.index("Example text") < shown.index("Target text")
+
+
+def test_coffee_machine_gold_set_is_reviewed() -> None:
+    schema = load_category_schema(REPO / "schemas" / "coffee_machine.yaml")
+    fewshot = load_fewshot(
+        REPO / "evals" / "coffee_machine" / "fewshot" / "delonghi_esam3000b.json",
+        schema,
+    )
+    gold = load_gold(REPO / "evals" / "coffee_machine" / "gold", schema, fewshot.document)
+
+    assert len(gold) == 9
+    assert {document.reviewed for document in gold} == {True}
+    assert {document.labelled_by for document in gold} == {REVIEWED_LABEL}
+    assert fewshot.document == "delonghi_esam3000b.pdf"
+    assert fewshot.labelled_by == REVIEWED_LABEL
+    by_name = {document.path.name: document for document in gold}
+    assert by_name["bosch_tie20301.json"].uncertain_fields["manufacturer"] == "logo only"
+    assert by_name["siemens_tk60001.json"].uncertain_fields["manufacturer"] == "logo only"
+
+
+def test_committed_pricing_file_is_only_read() -> None:
+    path = REPO / "evals" / "pricing.yaml"
+    before = path.read_bytes()
+    prices = load_prices(path)
+
+    assert path.read_bytes() == before
+    assert prices.currency == "USD"
+    assert prices.source_url.startswith("https://")
+    assert prices.retrieved
+    assert "claude-sonnet-5-5" in prices.models
+    assert "claude-haiku-5-5" in prices.models
+
+
+@respx.mock
+def test_transient_status_is_retried_then_succeeds(tmp_path: Path) -> None:
+    slept: list[float] = []
+    route = respx.post(API_URL).mock(
+        side_effect=[
+            httpx.Response(429, text="slow down"),
+            _ok_response(),
+        ]
+    )
+    schema, model = _widget_model(tmp_path)
+
+    with AnthropicClient("test-key", sleep=slept.append) as client:
+        result = client.extract(schema, "Weight: 100 g.", model)
+
+    assert route.call_count == 2
+    assert slept == [0.5]
+    assert result.usage.output_tokens == 348
+    assert result.usage.thinking_tokens == 312
+
+
+@respx.mock
+def test_timeout_is_retried(tmp_path: Path) -> None:
+    route = respx.post(API_URL).mock(
+        side_effect=[httpx.ReadTimeout("timed out"), _ok_response()]
+    )
+    schema, model = _widget_model(tmp_path)
+
+    with AnthropicClient("test-key", sleep=lambda _seconds: None) as client:
+        client.extract(schema, "Weight: 100 g.", model)
+
+    assert route.call_count == 2
+
+
+@respx.mock
+def test_api_failure_after_four_attempts(tmp_path: Path) -> None:
+    slept: list[float] = []
+    route = respx.post(API_URL).mock(
+        side_effect=[httpx.Response(503, text="unavailable") for _ in range(4)]
+    )
+    schema, model = _widget_model(tmp_path)
+
+    with AnthropicClient("test-key", sleep=slept.append) as client:
+        with pytest.raises(ExtractionError) as caught:
+            client.extract(schema, "Weight: 100 g.", model)
+
+    assert caught.value.kind == "api"
+    assert route.call_count == 4
+    assert slept == [0.5, 1.0, 2.0]
+
+
+@respx.mock
+def test_missing_tool_call_is_a_model_error_without_retry(tmp_path: Path) -> None:
+    route = respx.post(API_URL).mock(
+        return_value=httpx.Response(
+            200,
+            json={"content": [{"type": "text", "text": "no"}], "usage": _usage_json()},
+        )
+    )
+    schema, model = _widget_model(tmp_path)
+
+    with AnthropicClient("test-key", sleep=lambda _seconds: None) as client:
+        with pytest.raises(ExtractionError) as caught:
+            client.extract(schema, "Weight: 100 g.", model)
+
+    assert caught.value.kind == "model"
+    assert route.call_count == 1
+
+
+@respx.mock
+def test_other_client_errors_are_fatal(tmp_path: Path) -> None:
+    route = respx.post(API_URL).mock(return_value=httpx.Response(400, text="bad request"))
+    schema, model = _widget_model(tmp_path)
+
+    with AnthropicClient("test-key", sleep=lambda _seconds: None) as client:
+        with pytest.raises(ExtractionError) as caught:
+            client.extract(schema, "Weight: 100 g.", model)
+
+    assert caught.value.kind == "fatal"
+    assert route.call_count == 1
+
+
+class _Recorder:
+    def __init__(self, model: str, counts: dict[str, int]) -> None:
+        self.model = model
+        self.counts = counts
+
+    def extract(self, schema, source_text, model_cls, example=None):
+        self.counts[self.model] = self.counts.get(self.model, 0) + 1
+        payload = {
+            field["name"]: {"value": None, "evidence": "", "confidence": "low"}
+            for field in schema["fields"]
+        }
+        return ExtractionResult(
+            extraction=model_cls.model_validate(payload),
+            usage=ExtractionUsage(self.model, 20, 10, 0.2, thinking_tokens=4),
+        )
+
+    def close(self) -> None:
+        return None
+
+
+def _forbid_client(model: str) -> None:
+    raise AssertionError(f"dry run constructed a client for {model}")
+
+
+def _gold(uncertain: dict[str, str] | None = None) -> GoldDocument:
+    return GoldDocument(
+        path=Path("widget.json"),
+        document="widget.pdf",
+        category="widget",
+        target_variant="W1",
+        reviewed=True,
+        labelled_by=REVIEWED_LABEL,
+        fields={
+            "weight_grams": GoldField(100, "100 g"),
+            "manufacturer": GoldField("Acme", "Acme"),
+            "model_name": GoldField("W1", "W1"),
+        },
+        uncertain_fields={} if uncertain is None else uncertain,
+        notes=[],
+    )
+
+
+def _values(weight: int) -> dict:
+    return {"weight_grams": weight, "manufacturer": "Acme", "model_name": "W1"}
+
+
+def _stored(
+    arm: str,
+    document: str,
+    run: int,
+    *,
+    ok: bool,
+    values: dict | None = None,
+    error_kind: str | None = None,
+    error: str | None = None,
+    cost_usd: float | None = 0.02,
+) -> StoredRun:
+    model = "claude-sonnet-5-5" if arm == "sonnet" else "claude-haiku-5-5"
+    return StoredRun(
+        arm=arm,
+        model=model,
+        document=document,
+        run=run,
+        ok=ok,
+        error_kind=error_kind,
+        error=error,
+        values=values,
+        evidence=None,
+        input_tokens=20 if ok else None,
+        output_tokens=10 if ok else None,
+        thinking_tokens=4 if ok else None,
+        latency_seconds=0.2 if ok else None,
+        cost_usd=cost_usd if ok else None,
+    )
+
+
+def _stats(arm: str, accuracy: float, cost: float) -> ArmStats:
+    return ArmStats(
+        arm=arm,
+        parse_rate=1,
+        accuracy=accuracy,
+        cost_p50=cost,
+        cost_p95=cost,
+        latency_p50=1,
+        latency_p95=1,
+        stability=1,
+        field_accuracy={},
+    )
+
+
+def _field_row(report: str, name: str) -> list[str]:
+    for line in report.splitlines():
+        if line.startswith(f"| {name} |"):
+            return [cell.strip() for cell in line.strip("|").split("|")]
+    raise AssertionError(f"{name} is missing from the report")
+
+
+def _read_report(path: Path) -> str:
+    return path.read_text(encoding="utf-8")
+
+
+def _write_prices(path: Path) -> Path:
+    path.write_text(PRICES, encoding="utf-8")
+    return path
+
+
+def _build_tree(
+    root: Path,
+    *,
+    reviewed: bool = False,
+    document: str = "widget.pdf",
+    fewshot_document: str = "example.pdf",
+    pricing: str = PRICES,
+) -> Path:
+    (root / "schemas").mkdir(parents=True)
+    (root / "schemas" / "widget.yaml").write_text(WIDGET_SCHEMA, encoding="utf-8")
+    (root / "evals").mkdir(parents=True)
+    (root / "evals" / "pricing.yaml").write_text(pricing, encoding="utf-8")
+    gold_dir = root / "evals" / "widget" / "gold"
+    few_dir = root / "evals" / "widget" / "fewshot"
+    pdf_dir = root / "evals" / "widget" / "pdfs"
+    gold_dir.mkdir(parents=True)
+    few_dir.mkdir(parents=True)
+    pdf_dir.mkdir(parents=True)
+    label = REVIEWED_LABEL if reviewed else DRAFT_LABEL
+    gold = {
+        "document": document,
+        "category": "widget",
+        "target_variant": "W1",
+        "reviewed": reviewed,
+        "labelled_by": label,
+        "fields": {
+            "weight_grams": {"value": 100, "evidence": "100 g"},
+            "manufacturer": {"value": "Acme", "evidence": "Acme"},
+            "model_name": {"value": "W1", "evidence": "W1"},
+        },
+        "uncertain_fields": {},
+        "notes": [],
+    }
+    (gold_dir / "widget.json").write_text(json.dumps(gold), encoding="utf-8")
+    fewshot = {
+        "document": fewshot_document,
+        "purpose": "example",
+        "labelled_by": DRAFT_LABEL,
+        "output": {
+            "weight_grams": {"value": 100, "evidence": "100 g", "confidence": "high"},
+            "manufacturer": {"value": "Acme", "evidence": "Acme", "confidence": "high"},
+            "model_name": {"value": "W1", "evidence": "W1", "confidence": "high"},
+            "description": {"value": "A widget.", "evidence": "", "confidence": "low"},
+        },
+    }
+    (few_dir / "example.json").write_text(json.dumps(fewshot), encoding="utf-8")
+    written = {document, fewshot_document}
+    for name in written:
+        (pdf_dir / name).write_bytes(_minimal_pdf("Weight: 100 g."))
+    return root
+
+
+def _widget_model(tmp_path: Path):
+    schema_path = tmp_path / "widget.yaml"
+    schema_path.write_text(WIDGET_SCHEMA, encoding="utf-8")
+    schema = load_category_schema(schema_path)
+    return schema, build_extraction_model(schema)
+
+
+def _usage_json() -> dict:
+    return {
+        "input_tokens": 25,
+        "output_tokens": 348,
+        "output_tokens_details": {"thinking_tokens": 312},
+    }
+
+
+def _ok_response() -> httpx.Response:
+    payload = {
+        "weight_grams": {"value": 100, "evidence": "100 g", "confidence": "high"},
+        "manufacturer": {"value": "Acme", "evidence": "Acme", "confidence": "high"},
+        "model_name": {"value": None, "evidence": "", "confidence": "low"},
+        "description": {"value": "A widget.", "evidence": "", "confidence": "low"},
+    }
+    return httpx.Response(
+        200,
+        json={
+            "model": "claude-sonnet-5-5",
+            "usage": _usage_json(),
+            "content": [
+                {
+                    "type": "tool_use",
+                    "name": "record_product_data",
+                    "input": payload,
+                }
+            ],
+        },
+    )
+
+
+def _minimal_pdf(text: str) -> bytes:
+    escaped = text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+    stream = f"BT /F1 18 Tf 72 720 Td ({escaped}) Tj ET\n".encode("latin-1")
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+        b"/Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+        f"<< /Length {len(stream)} >>\nstream\n".encode("ascii") + stream + b"endstream",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
+    chunks = [b"%PDF-1.4\n"]
+    offsets = [0]
+    for index, body in enumerate(objects, start=1):
+        offsets.append(sum(len(chunk) for chunk in chunks))
+        chunks.append(f"{index} 0 obj\n".encode("ascii") + body + b"\nendobj\n")
+    xref_at = sum(len(chunk) for chunk in chunks)
+    xref = [f"xref\n0 {len(objects) + 1}\n".encode("ascii"), b"0000000000 65535 f \n"]
+    xref.extend(f"{offset:010d} 00000 n \n".encode("ascii") for offset in offsets[1:])
+    trailer = (
+        f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\n"
+        f"startxref\n{xref_at}\n%%EOF\n"
+    ).encode("ascii")
+    return b"".join(chunks + xref + [trailer])
