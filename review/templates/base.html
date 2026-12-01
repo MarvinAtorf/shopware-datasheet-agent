@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Datasheet review</title>
+  <script src="/static/htmx.min.js"></script>
+  <script>
+    document.addEventListener("htmx:beforeSwap", function (event) {
+      var status = event.detail.xhr.status;
+      if (status === 400 || status === 422) {
+        event.detail.shouldSwap = true;
+        event.detail.isError = false;
+      }
+    });
+  </script>
+  <style>
+    body {
+      font-family: sans-serif;
+      margin: 1.5rem;
+      background: #fff;
+      color: #111;
+    }
+    label { display: block; margin: 0.25rem 0; }
+    table { border-collapse: collapse; }
+    th, td { border: 1px solid #ccc; padding: 0.4rem; vertical-align: top; text-align: left; }
+    .error { color: #9b1c1c; }
+    .warning { color: #8a5a00; }
+    .status { padding: 0.1rem 0.4rem; }
+    .status-supported { background: #d8f3dc; }
+    .status-unsupported { background: #f8d0d0; }
+    .status-inconsistent { background: #fde2c8; }
+    .status-unverified { background: #e6e6e6; }
+    .status-generated { background: #d6e4f5; }
+    .status-missing { background: #eeeeee; }
+    .htmx-indicator { display: none; }
+    .htmx-request .htmx-indicator,
+    .htmx-request.htmx-indicator { display: inline; }
+  </style>
+</head>
+<body>
+  <main id="main">
+    {% block main %}{% endblock %}
+  </main>
+</body>
+</html>

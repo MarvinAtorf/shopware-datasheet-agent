@@ -1,0 +1,30 @@
+<tr id="field-{{ row.field_name }}" data-field="{{ row.field_name }}" data-status="{{ row.status }}" data-decision="{{ row.decision }}">
+  <td>{{ row.field_name }}</td>
+  <td>{{ row.proposed_display }}{% if row.unit %} <span class="unit">{{ row.unit }}</span>{% endif %}</td>
+  <td>{{ row.shopware_display }}{% if row.unit %} <span class="unit">{{ row.unit }}</span>{% endif %}</td>
+  <td>{{ row.evidence }}</td>
+  <td><span class="status status-{{ row.status }}">{{ row.status }}</span></td>
+  <td>{% if row.rounding_flag %}rounded{% endif %}</td>
+  <td>
+    {{ row.decision_label }}
+    {% if row.final_display is not none %}
+    {{ row.final_display }}{% if row.unit %} <span class="unit">{{ row.unit }}</span>{% endif %}
+    {% endif %}
+  </td>
+  <td>
+    {% if row.error %}<p class="error">{{ row.error }}</p>{% endif %}
+    {% if row.show_accept %}
+    <form method="post" action="/runs/{{ row.run_id }}/fields/{{ row.field_name }}/accept" hx-post="/runs/{{ row.run_id }}/fields/{{ row.field_name }}/accept" hx-target="closest tr" hx-swap="outerHTML">
+      <button type="submit">Accept</button>
+    </form>
+    {% endif %}
+    <form method="post" action="/runs/{{ row.run_id }}/fields/{{ row.field_name }}/reject" hx-post="/runs/{{ row.run_id }}/fields/{{ row.field_name }}/reject" hx-target="closest tr" hx-swap="outerHTML">
+      <button type="submit">Reject</button>
+    </form>
+    <form method="post" action="/runs/{{ row.run_id }}/fields/{{ row.field_name }}/edit" hx-post="/runs/{{ row.run_id }}/fields/{{ row.field_name }}/edit" hx-target="closest tr" hx-swap="outerHTML">
+      <input name="value" value="{{ row.edit_value }}" aria-label="{{ row.field_name }}">
+      {% if row.unit %}<span class="unit">{{ row.unit }}</span>{% endif %}
+      <button type="submit">Save edit</button>
+    </form>
+  </td>
+</tr>

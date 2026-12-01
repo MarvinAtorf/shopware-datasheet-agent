@@ -3,7 +3,8 @@
 Clickable prototype that turns supplier datasheet PDFs into reviewed product
 data in a local Shopware 6 shop. Milestone M1 is the Shopware container and
 Admin API client. Milestone M2 extracts structured fields from a datasheet PDF.
-Milestone M3 checks each field's evidence and converts units.
+Milestone M3 checks each field's evidence and converts units. Milestone M4 is
+the review UI.
 
 ## Requirements
 
@@ -135,3 +136,31 @@ The script exits 0 and, for each PDF, prints one line per field with
 also prints its `evidence` quote. Then it prints `valid: coffee_machine`
 and the token counts. A missing file, a missing API key, or an invalid
 model response exits 1 and names the file.
+
+## Verify M4
+
+Unit tests use a fake LLM and a mocked Shopware Admin API. They do not
+need Docker or an API key:
+
+```bash
+uv run pytest
+```
+
+The review app listens on port 8000. Shopware stays on port 8080.
+`uv run --env-file .env` loads the API key and the Admin API credentials.
+The app does not read `SHOPWARE_DEMO_PRODUCT_NUMBER`. HTMX is served from
+the repo, so the pages do not fetch it from the network.
+
+```bash
+uv run --env-file .env uvicorn review.asgi:app --host 127.0.0.1 --port 8000
+```
+
+Open http://127.0.0.1:8000. Search for a product by number or name, choose
+a category, and upload one PDF. Extraction usually takes 5–10 seconds; the
+button stays disabled and the page shows “Extracting fields…” while it
+runs. Review the rows, then click Approve once. The result page lists the
+values written and the Shopware status. Uploaded PDFs are stored in
+`uploads/`, and the run log in `data/review.sqlite`. Both directories are
+git-ignored. A missing `ANTHROPIC_API_KEY`, `SHOPWARE_URL`,
+`SHOPWARE_ACCESS_KEY_ID`, or `SHOPWARE_SECRET_ACCESS_KEY` stops startup
+and names the missing variables.

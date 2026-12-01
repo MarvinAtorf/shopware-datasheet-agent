@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block main %}
+{% if run.approve_state == "approved" %}
+<h1>Approved</h1>
+{% if written %}
+<ul>
+  {% for item in written %}
+  <li>{{ item.name }}: {{ item.value }}{% if item.unit %} <span class="unit">{{ item.unit }}</span>{% endif %}</li>
+  {% endfor %}
+</ul>
+{% else %}
+<p>Nothing was written to Shopware.</p>
+{% endif %}
+<p>Custom field set: {{ run.field_set_outcome or "not needed" }}</p>
+{% elif run.approve_state == "failed" %}
+<h1>Approve failed</h1>
+<p>Shopware returned an error. You can retry.</p>
+<form method="post" action="/runs/{{ run.id }}/approve">
+  <button type="submit">Approve again</button>
+</form>
+{% else %}
+<h1>Not approved</h1>
+<p>This run has not been approved.</p>
+{% endif %}
+{% if run.field_type_mismatches %}
+<p class="warning">Custom field types differ from the schema and were left unchanged.</p>
+<ul>
+  {% for item in run.field_type_mismatches %}
+  <li class="warning">{{ item.name }}: Shopware type {{ item.shopware_type }}, schema type {{ item.schema_type }}</li>
+  {% endfor %}
+</ul>
+{% endif %}
+{% if run.approve_status is not none %}
+<p id="shopware-status">Shopware status: {{ run.approve_status }}</p>
+{% endif %}
+<pre id="shopware-body">{{ run.approve_body or "" }}</pre>
+<p><a href="/runs/{{ run.id }}">Back to review</a></p>
+{% endblock %}

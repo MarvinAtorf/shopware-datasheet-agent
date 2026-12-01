@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block main %}
+<div data-run-id="{{ run.id }}">
+  <h1>{{ run.product_number }} {{ run.product_name }}</h1>
+  <p>Category {{ run.category }}</p>
+  <p>
+    Model {{ run.model }}.
+    Input tokens {{ run.input_tokens }}.
+    Output tokens {{ run.output_tokens }}.
+    Duration {{ duration_display }} s.
+  </p>
+  {% if run.approve_state == "approved" %}
+  <p>This run is already approved. <a href="/runs/{{ run.id }}/result">View the result</a>.</p>
+  {% elif run.approve_state == "failed" %}
+  <p class="error">Approve failed. You can retry.</p>
+  {% endif %}
+  <table>
+    <thead>
+      <tr>
+        <th>Field</th>
+        <th>Proposed</th>
+        <th>Current Shopware</th>
+        <th>Evidence</th>
+        <th>Status</th>
+        <th>Rounding</th>
+        <th>Decision</th>
+        <th>Actions</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+      {% include "field_row.html" %}
+      {% endfor %}
+    </tbody>
+  </table>
+  <form method="post" action="/runs/{{ run.id }}/approve">
+    <button type="submit">Approve</button>
+  </form>
+</div>
+{% endblock %}

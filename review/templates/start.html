@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block main %}
+<h1>Datasheet review</h1>
+{% if error %}
+<p class="error">{{ error }}</p>
+{% endif %}
+<p>
+  <label for="product-query">Product number or name</label>
+  <input id="product-query" type="search" name="q" autocomplete="off"
+         hx-get="/products"
+         hx-trigger="keyup changed delay:300ms, search"
+         hx-target="#product-results">
+</p>
+<form action="/runs" method="post" enctype="multipart/form-data"
+      hx-post="/runs" hx-encoding="multipart/form-data"
+      hx-target="#main" hx-select="#main" hx-swap="outerHTML"
+      hx-indicator="#extracting" hx-disabled-elt="find button">
+  <div id="product-results"></div>
+  <p>
+    <label for="category">Category</label>
+    <select id="category" name="category" required>
+      {% for item in categories %}
+      <option value="{{ item.category }}">{{ item.label }}</option>
+      {% endfor %}
+    </select>
+  </p>
+  <p>
+    <label for="datasheet">Datasheet PDF</label>
+    <input id="datasheet" type="file" name="datasheet" accept="application/pdf,.pdf" required>
+  </p>
+  <p>
+    <button type="submit">Extract</button>
+    <span id="extracting" class="htmx-indicator">Extracting fields…</span>
+  </p>
+</form>
+{% endblock %}
