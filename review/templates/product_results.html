@@ -1,0 +1,14 @@
+{% if error %}
+<p class="error">{{ error }}</p>
+{% elif hint %}
+<p>{{ hint }}</p>
+{% elif products %}
+{% for product in products %}
+<label>
+  <input type="radio" name="product_id" value="{{ product.id }}" required>
+  {{ product.productNumber or "" }} {{ product.name or "" }}
+</label>
+{% endfor %}
+{% else %}
+<p>No products.</p>
+{% endif %}

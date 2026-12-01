@@ -52,3 +52,31 @@ Verify with `uv run pytest`. The live check is
 `uv run python scripts/m3_verify.py`. It reads `ANTHROPIC_API_KEY`
 from `.env` and prints `status` and `rounding_flag` for each field.
 It does not read `SHOPWARE_DEMO_PRODUCT_NUMBER`.
+
+## M4
+
+Times are Europe/Berlin on 2026-12-01.
+
+- 11:59 — M4 approved with five changes: float edits accept a decimal
+  comma or point, units sit next to values, approve runs once,
+  a Shopware error can be retried, and the review page shows usage.
+- 12:13 — `uv run pytest`: 98 passed, 1 live test deselected.
+
+Verify with `uv run pytest`. The app is
+
+```bash
+uv run --env-file .env uvicorn review.asgi:app --host 127.0.0.1 --port 8000
+```
+
+It does not read `SHOPWARE_DEMO_PRODUCT_NUMBER`. A product search
+against the local shop returned the demo catalogue. Approve was not
+sent to that shop; the write path is covered by the TestClient tests.
+
+- 12:57 — manual end-to-end approve of the Philips sheet onto
+  SWDEMO10001. The custom field set already existed. It had been
+  created from the schema before pump pressure and the measurements
+  were added. Those values were written onto the product and did not
+  appear in the admin, because the approve only created a set when
+  its name was missing. The bug was found in that manual test, not
+  by the test suite. The suite only covered "set missing" and "set
+  complete", not "set created by an older schema".

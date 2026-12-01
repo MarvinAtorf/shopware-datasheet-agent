@@ -1,0 +1,520 @@
+"""FastAPI review UI.
+
+The approve route is the only application code that patches a product.
+"""
+
+import json
+import os
+import uuid
+from pathlib import Path
+from typing import Any, Protocol
+
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from pydantic import BaseModel
+
+from core.schema import SchemaError, load_category_schema
+from extraction.anthropic import AnthropicClient, ExtractionError
+from extraction.evidence import assess_fields
+from extraction.pipeline import extract_datasheet
+from extraction.result import ExtractionResult
+from ingest.pdf import IngestError, extract_text
+from review.db import (
+    FieldDecision,
+    Run,
+    get_field,
+    get_run,
+    init_db,
+    insert_run,
+    list_fields,
+    record_approve,
+    set_decision,
+)
+from review.decisions import (
+    EditError,
+    accept_error,
+    build_patch,
+    format_value,
+    parse_edited_value,
+    written_fields,
+)
+from shopware.client import FieldTypeMismatch, ShopwareClient, ShopwareError
+from shopware.mapping import build_custom_field_set, mapped_fields
+
+REVIEW_DIR = Path(__file__).resolve().parent
+_REQUIRED_ENV = (
+    "ANTHROPIC_API_KEY",
+    "SHOPWARE_URL",
+    "SHOPWARE_ACCESS_KEY_ID",
+    "SHOPWARE_SECRET_ACCESS_KEY",
+)
+_DECISION_LABELS = {"accept": "accepted", "reject": "rejected", "edit": "edited"}
+
+
+class ReviewError(ValueError):
+    """A message that is shown on the page instead of a server error."""
+
+
+class LLMClient(Protocol):
+    """The extract method used by the datasheet pipeline."""
+
+    def extract(
+        self,
+        schema: dict[str, Any],
+        source_text: str,
+        model_cls: type[BaseModel],
+    ) -> ExtractionResult:
+        """Return one validated extraction."""
+
+
+def create_app(
+    *,
+    shopware: ShopwareClient,
+    llm: LLMClient,
+    db_path: Path,
+    upload_dir: Path,
+    schema_dir: Path,
+) -> FastAPI:
+    """Build the review app. Tests pass the Shopware and LLM clients in."""
+    app = FastAPI()
+    app.state.db_path = db_path
+    app.state.upload_dir = upload_dir
+    app.state.schema_dir = schema_dir
+    upload_dir.mkdir(parents=True, exist_ok=True)
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    init_db(db_path)
+    templates = Jinja2Templates(directory=REVIEW_DIR / "templates")
+
+    def render(
+        request: Request,
+        name: str,
+        context: dict[str, Any],
+        status_code: int = 200,
+    ):
+        return templates.TemplateResponse(request, name, context, status_code=status_code)
+
+    def start_page(request: Request, error: str | None = None, status_code: int = 200):
+        try:
+            categories = list_categories(schema_dir)
+            schema_error = None
+        except SchemaError as exc:
+            categories = []
+            schema_error = str(exc)
+        shown = error or schema_error
+        code = status_code if error else (400 if schema_error else status_code)
+        return render(request, "start.html", {"categories": categories, "error": shown}, code)
+
+    def row_response(
+        request: Request,
+        field: FieldDecision,
+        *,
+        error: str | None = None,
+        edit_value: str | None = None,
+        status_code: int = 200,
+    ):
+        return render(
+            request,
+            "field_row.html",
+            {"row": _row_view(field, error=error, edit_value=edit_value)},
+            status_code,
+        )
+
+    def review_page(request: Request, run: Run):
+        return render(request, "review.html", _review_context(db_path, run))
+
+    @app.get("/")
+    def index(request: Request):
+        return start_page(request)
+
+    @app.get("/products")
+    def products(request: Request, q: str = ""):
+        query = q.strip()
+        if not query:
+            return render(
+                request,
+                "product_results.html",
+                {"products": [], "hint": "Enter a product number or name.", "error": None},
+            )
+        try:
+            found = shopware.search_products(query)
+        except ShopwareError as exc:
+            return render(
+                request,
+                "product_results.html",
+                {"products": [], "hint": None, "error": str(exc)},
+            )
+        return render(
+            request,
+            "product_results.html",
+            {"products": found, "hint": None, "error": None},
+        )
+
+    @app.post("/runs")
+    def create_run(
+        request: Request,
+        product_id: str = Form(""),
+        category: str = Form(""),
+        datasheet: UploadFile | None = File(None),
+    ):
+        product_id = product_id.strip()
+        category = category.strip()
+        if not product_id:
+            return start_page(request, "Select a product.", status_code=400)
+        if not category:
+            return start_page(request, "Select a category.", status_code=400)
+        try:
+            schema_path, schema = resolve_schema(schema_dir, category)
+        except SchemaError as exc:
+            return start_page(request, str(exc), status_code=400)
+        try:
+            pdf_path = _store_pdf(datasheet, upload_dir)
+        except ReviewError as exc:
+            return start_page(request, str(exc), status_code=400)
+        try:
+            result = extract_datasheet(pdf_path, schema_path, llm)
+            source_text = extract_text(pdf_path)
+            assessments = assess_fields(schema, source_text, result.extraction)
+            product = shopware.read_product(product_id)
+        except (IngestError, ExtractionError, ShopwareError, SchemaError) as exc:
+            pdf_path.unlink(missing_ok=True)
+            return start_page(request, str(exc), status_code=400)
+        resolved_id = product.get("id")
+        if not isinstance(resolved_id, str) or not resolved_id:
+            resolved_id = product_id
+        run = insert_run(
+            db_path,
+            product_id=resolved_id,
+            product_number=str(product.get("productNumber") or ""),
+            product_name=str(product.get("name") or ""),
+            category=schema["category"],
+            model=result.usage.model,
+            input_tokens=result.usage.input_tokens,
+            output_tokens=result.usage.output_tokens,
+            duration_seconds=result.usage.duration_seconds,
+            pdf_path=str(pdf_path),
+            fields=_field_records(schema, result.extraction, assessments, product),
+        )
+        return review_page(request, run)
+
+    @app.get("/runs/{run_id}")
+    def show_run(request: Request, run_id: int):
+        run = _require_run(db_path, run_id)
+        return review_page(request, run)
+
+    @app.post("/runs/{run_id}/fields/{field_name}/accept")
+    def accept_field(request: Request, run_id: int, field_name: str):
+        run, field = _require_field(db_path, run_id, field_name)
+        locked = _locked_row(request, run, field, row_response)
+        if locked is not None:
+            return locked
+        message = accept_error(field.status)
+        if message is not None:
+            return row_response(request, field, error=message, status_code=422)
+        set_decision(
+            db_path,
+            run_id,
+            field_name,
+            "accept",
+            json.dumps(field.proposed_value, ensure_ascii=False),
+        )
+        return row_response(request, _require_field(db_path, run_id, field_name)[1])
+
+    @app.post("/runs/{run_id}/fields/{field_name}/reject")
+    def reject_field(request: Request, run_id: int, field_name: str):
+        run, field = _require_field(db_path, run_id, field_name)
+        locked = _locked_row(request, run, field, row_response)
+        if locked is not None:
+            return locked
+        set_decision(db_path, run_id, field_name, "reject", None)
+        return row_response(request, _require_field(db_path, run_id, field_name)[1])
+
+    @app.post("/runs/{run_id}/fields/{field_name}/edit")
+    def edit_field(
+        request: Request,
+        run_id: int,
+        field_name: str,
+        value: str = Form(""),
+    ):
+        run, field = _require_field(db_path, run_id, field_name)
+        locked = _locked_row(request, run, field, row_response)
+        if locked is not None:
+            return locked
+        try:
+            parsed = parse_edited_value(field.schema_type, value)
+        except EditError as exc:
+            return row_response(
+                request,
+                field,
+                error=str(exc),
+                edit_value=value,
+                status_code=422,
+            )
+        set_decision(
+            db_path,
+            run_id,
+            field_name,
+            "edit",
+            json.dumps(parsed, ensure_ascii=False),
+        )
+        return row_response(request, _require_field(db_path, run_id, field_name)[1])
+
+    @app.post("/runs/{run_id}/approve")
+    def approve(run_id: int) -> RedirectResponse:
+        run = _require_run(db_path, run_id)
+        if run.approve_state == "approved":
+            return _result_redirect(run_id)
+        try:
+            _, schema = resolve_schema(schema_dir, run.category)
+        except SchemaError as exc:
+            record_approve(
+                db_path,
+                run_id,
+                state="failed",
+                payload_json=None,
+                status_code=None,
+                body=str(exc),
+                field_set_outcome=None,
+            )
+            return _result_redirect(run_id)
+        payload = build_patch(schema, list_fields(db_path, run_id))
+        payload_json = json.dumps(payload, ensure_ascii=False)
+        outcome: str | None = None
+        mismatches: tuple[FieldTypeMismatch, ...] = ()
+        try:
+            if "customFields" in payload:
+                sync = shopware.ensure_custom_field_set(build_custom_field_set(schema))
+                outcome = sync.outcome
+                mismatches = sync.mismatches
+            if payload:
+                response = shopware.patch_product(run.product_id, payload)
+                status_code: int | None = response.status_code
+                body = response.body
+            else:
+                status_code = None
+                body = ""
+        except ShopwareError as exc:
+            record_approve(
+                db_path,
+                run_id,
+                state="failed",
+                payload_json=payload_json,
+                status_code=exc.status_code,
+                body=exc.body if exc.body is not None else str(exc),
+                field_set_outcome=outcome,
+                field_type_mismatches=mismatches,
+            )
+            return _result_redirect(run_id)
+        record_approve(
+            db_path,
+            run_id,
+            state="approved",
+            payload_json=payload_json,
+            status_code=status_code,
+            body=body,
+            field_set_outcome=outcome,
+            field_type_mismatches=mismatches,
+        )
+        return _result_redirect(run_id)
+
+    @app.get("/runs/{run_id}/result")
+    def result(request: Request, run_id: int):
+        run = _require_run(db_path, run_id)
+        written: list[dict[str, Any]] = []
+        if run.approve_state == "approved" and run.approve_payload:
+            loaded = json.loads(run.approve_payload)
+            payload = loaded if isinstance(loaded, dict) else {}
+            try:
+                _, schema = resolve_schema(schema_dir, run.category)
+            except SchemaError:
+                schema = None
+            if schema is not None:
+                written = written_fields(schema, payload)
+        return render(request, "result.html", {"run": run, "written": written})
+
+    app.mount("/static", StaticFiles(directory=REVIEW_DIR / "static"), name="static")
+    return app
+
+
+def create_app_from_env() -> FastAPI:
+    """Build the app from the environment.
+
+    Reads ANTHROPIC_API_KEY, SHOPWARE_URL, SHOPWARE_ACCESS_KEY_ID, and
+    SHOPWARE_SECRET_ACCESS_KEY. Does not read SHOPWARE_DEMO_PRODUCT_NUMBER.
+    """
+    missing = [name for name in _REQUIRED_ENV if not os.environ.get(name, "").strip()]
+    if missing:
+        raise RuntimeError("Missing environment variables: " + ", ".join(missing))
+    root = Path(__file__).resolve().parents[1]
+    return create_app(
+        shopware=ShopwareClient(
+            os.environ["SHOPWARE_URL"].strip(),
+            os.environ["SHOPWARE_ACCESS_KEY_ID"].strip(),
+            os.environ["SHOPWARE_SECRET_ACCESS_KEY"].strip(),
+        ),
+        llm=AnthropicClient(os.environ["ANTHROPIC_API_KEY"].strip()),
+        db_path=root / "data" / "review.sqlite",
+        upload_dir=root / "uploads",
+        schema_dir=root / "schemas",
+    )
+
+
+def list_categories(schema_dir: Path) -> list[dict[str, str]]:
+    """Return category id and label for every schema file, sorted by label."""
+    items = [
+        {"category": schema["category"], "label": schema["label"]}
+        for _, schema in _load_schemas(schema_dir)
+    ]
+    items.sort(key=lambda item: item["label"].casefold())
+    return items
+
+
+def resolve_schema(schema_dir: Path, category: str) -> tuple[Path, dict[str, Any]]:
+    """Return the schema file whose category id matches."""
+    for path, schema in _load_schemas(schema_dir):
+        if schema["category"] == category:
+            return path, schema
+    raise SchemaError(f"Unknown category {category!r}.")
+
+
+def _load_schemas(schema_dir: Path) -> list[tuple[Path, dict[str, Any]]]:
+    loaded: list[tuple[Path, dict[str, Any]]] = []
+    seen: dict[str, Path] = {}
+    if not schema_dir.is_dir():
+        raise SchemaError(f"Schema directory {schema_dir} does not exist.")
+    for path in sorted(schema_dir.glob("*.yaml")):
+        schema = load_category_schema(path)
+        category = schema["category"]
+        if category in seen:
+            raise SchemaError(
+                f"Category {category!r} is defined in both {seen[category].name} and {path.name}."
+            )
+        seen[category] = path
+        loaded.append((path, schema))
+    return loaded
+
+
+def _store_pdf(upload: UploadFile | None, upload_dir: Path) -> Path:
+    if upload is None:
+        raise ReviewError("Upload a PDF.")
+    filename = upload.filename or ""
+    content_type = (upload.content_type or "").lower()
+    if not (filename.lower().endswith(".pdf") or content_type == "application/pdf"):
+        raise ReviewError("Upload a PDF.")
+    upload.file.seek(0)
+    data = upload.file.read()
+    if not data:
+        raise ReviewError("Upload a PDF.")
+    path = upload_dir / f"{uuid.uuid4().hex}.pdf"
+    path.write_bytes(data)
+    return path
+
+
+def _field_records(
+    schema: dict[str, Any],
+    extraction: BaseModel,
+    assessments: dict[str, Any],
+    product: dict[str, Any],
+) -> list[dict[str, Any]]:
+    records = []
+    for position, field_def in enumerate(schema["fields"]):
+        name = field_def["name"]
+        extracted = getattr(extraction, name)
+        assessment = assessments[name]
+        records.append(
+            {
+                "field_name": name,
+                "position": position,
+                "schema_type": field_def["type"],
+                "unit": field_def.get("unit") or None,
+                "status": assessment.status,
+                "proposed_value": extracted.value,
+                "evidence": extracted.evidence,
+                "rounding_flag": assessment.rounding_flag,
+                "shopware_value": _shopware_value(product, schema, name),
+            }
+        )
+    return records
+
+
+def _shopware_value(product: dict[str, Any], schema: dict[str, Any], field_name: str) -> Any:
+    if field_name == "description":
+        return product.get("description")
+    technical = {item["name"]: item["technical_name"] for item in mapped_fields(schema)}
+    custom = product.get("customFields") or {}
+    if not isinstance(custom, dict):
+        return None
+    return custom.get(technical[field_name])
+
+
+def _review_context(db_path: Path, run: Run) -> dict[str, Any]:
+    return {
+        "run": run,
+        "rows": [_row_view(field) for field in list_fields(db_path, run.id)],
+        "duration_display": f"{run.duration_seconds:.2f}",
+    }
+
+
+def _row_view(
+    field: FieldDecision,
+    *,
+    error: str | None = None,
+    edit_value: str | None = None,
+) -> dict[str, Any]:
+    if edit_value is None:
+        if field.decision in {"accept", "edit"} and field.final_value is not None:
+            edit_value = format_value(field.final_value)
+        elif field.proposed_value is not None:
+            edit_value = format_value(field.proposed_value)
+        else:
+            edit_value = ""
+    final_display = None
+    if field.decision in {"accept", "edit"} and field.final_value is not None:
+        final_display = format_value(field.final_value)
+    return {
+        "run_id": field.run_id,
+        "field_name": field.field_name,
+        "status": field.status,
+        "unit": field.unit,
+        "evidence": field.evidence,
+        "rounding_flag": field.rounding_flag,
+        "proposed_display": format_value(field.proposed_value),
+        "shopware_display": format_value(field.shopware_value),
+        "final_display": final_display,
+        "decision": field.decision or "",
+        "decision_label": _DECISION_LABELS.get(field.decision or "", ""),
+        "show_accept": accept_error(field.status) is None,
+        "edit_value": edit_value,
+        "error": error,
+    }
+
+
+def _require_run(db_path: Path, run_id: int) -> Run:
+    run = get_run(db_path, run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="Run not found.")
+    return run
+
+
+def _require_field(db_path: Path, run_id: int, field_name: str) -> tuple[Run, FieldDecision]:
+    run = _require_run(db_path, run_id)
+    field = get_field(db_path, run_id, field_name)
+    if field is None:
+        raise HTTPException(status_code=404, detail="Field not found.")
+    return run, field
+
+
+def _locked_row(request: Request, run: Run, field: FieldDecision, row_response: Any):
+    if run.approve_state != "approved":
+        return None
+    return row_response(
+        request,
+        field,
+        error="This run is already approved.",
+        status_code=422,
+    )
+
+
+def _result_redirect(run_id: int) -> RedirectResponse:
+    return RedirectResponse(url=f"/runs/{run_id}/result", status_code=303)

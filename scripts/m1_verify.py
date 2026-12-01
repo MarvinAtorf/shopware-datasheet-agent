@@ -65,7 +65,12 @@ def _verify_product(client: ShopwareClient, product_number: str) -> None:
         f"Product {before.get('productNumber')} "
         f"({before.get('name') or 'unnamed'}, id {before['id']})"
     )
-    print(f"custom field set {field_set['name']}: {outcome}")
+    print(f"custom field set {field_set['name']}: {outcome.outcome}")
+    for mismatch in outcome.mismatches:
+        print(
+            f"type mismatch {mismatch.name}: "
+            f"Shopware type {mismatch.shopware_type}, schema type {mismatch.schema_type}"
+        )
     print(f"patched {target['technical_name']}")
     print(f"before: {_custom_value(before, target['technical_name'])}")
     print(f"after: {_custom_value(after, target['technical_name'])}")
