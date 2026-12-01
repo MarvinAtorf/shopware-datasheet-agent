@@ -259,3 +259,40 @@ http://localhost:8000 still uses the integration in `.env`.
 
 In the admin, open a product and click **Datenblatt prüfen**. The review
 UI opens for that product. There is no product search in the modal.
+
+## Gold set
+
+Nine real manufacturer datasheets for `coffee_machine`, labelled
+according to [evals/coffee_machine/CONVENTIONS.md](evals/coffee_machine/CONVENTIONS.md).
+
+Drafts were created with Claude Opus 5.5 (effort: high). A human checks
+every field against the PDF before `reviewed` is set to true.
+
+The drafting model and the evaluated arms are from the same model family.
+That is a bias risk. The mitigation is the human review against the PDF
+and the evidence quote stored on every field.
+
+The report names a winner only when every gold file is reviewed.
+
+## Verify M5
+
+Unit tests do not call the Messages API. Matplotlib is in the `evals`
+dependency group:
+
+```bash
+uv run --group evals pytest
+```
+
+The dry run scores the nine drafts and writes the report and both plots
+under `evals/results/<run-id>/`. It does not call the Messages API, and
+it does not write `evals/report.md`.
+
+```bash
+uv run --group evals python -m evals.runner \
+  --category coffee_machine \
+  --include-unreviewed \
+  --dry-run
+```
+
+That command spends nothing on the Messages API. A live run of the same
+matrix, without `--dry-run`, is about $1–$3.

@@ -17,6 +17,18 @@ If a case is not covered, add a rule here first, then label.
   scoring.
 - Only the document counts. Manufacturer websites, shop pages, or
   other datasheets are not used to fill gaps.
+- Gold drafts were labelled by Claude Opus 5.5 (effort: high) from
+  the PDF, then checked by a human. `labelled_by` is
+  `Claude Opus 5.5 (high), draft` while `reviewed` is false, and
+  `Claude Opus 5.5 (high), human-reviewed` once `reviewed` is true.
+- A brand shown only as a logo image, not in the text layer, is
+  still recorded as the manufacturer. The field is listed in
+  `uncertain_fields` with the reason `logo only`.
+- An unlabelled weight in the technical data (for example
+  "Gewicht ca. 9,8 kg" or "Weight: 8.1 kg") is the device weight.
+- A model range (for example "ECAM29X.6Y - 29X.8Y") uses the first
+  named pattern as `model_name`, and `model_name` is listed in
+  `uncertain_fields`.
 
 ## Fields
 - `power_watts`: rated power / connection rating as printed. If a
@@ -36,16 +48,20 @@ If a case is not covered, add a rule here first, then label.
   If several device dimensions are given (e.g. with and without milk
   container), use the base device as delivered without accessories.
 - `weight_kg`: net weight of the device, never gross or packed
+  weight. An unlabelled weight in the technical data is this
   weight.
 - `manufacturer`: brand name as printed on the document (e.g.
-  "Siemens", not the parent company "BSH").
+  "Siemens", not the parent company "BSH"). A logo-only brand is
+  recorded and marked uncertain with the reason `logo only`.
 - `model_name`: the model code exactly as printed, without the
   manufacturer name (e.g. "EP2230/10", "TP553G07", "X90"). Series
-  or marketing names are not part of the gold value.
+  or marketing names are not part of the gold value. A model range
+  uses the first named pattern, and the field is uncertain.
 - `description`: generated text. Not scored against gold.
 
 ## Comparison rules for scoring
-- Strings: compared after NFKC, whitespace collapse and casefold.
+- Strings: compared after NFKC, apostrophe normalisation (`’` and
+  `‘` to `'`), whitespace collapse and casefold.
 - Numbers: within ±2 % of the gold value.
 - Booleans: exact.
 - `null` in gold: only `null` in the prediction counts as correct.
@@ -59,3 +75,12 @@ Record every new rule with date and the document that triggered it.
   packed dimensions next to each other (Siemens TP553G07).
 - 2026-11-30 – Missing values stay `null`: Yunio X90 states no pump
   pressure.
+- 2026-12-01 – Logo-only brand: bosch_tie20301 and siemens_tk60001
+  show the brand only as a logo. Record it and mark `manufacturer`
+  uncertain with reason `logo only`.
+- 2026-12-01 – Unlabelled weight is the device weight: jura_e8,
+  "Gewicht ca. 9,8 kg".
+- 2026-12-01 – Model range uses the first named pattern:
+  delonghi_ecam29x, "ECAM29X.6Y - 29X.8Y". `model_name` is uncertain.
+- 2026-12-01 – Apostrophes fold before string comparison:
+  delonghi_ecam29x, "De’Longhi".

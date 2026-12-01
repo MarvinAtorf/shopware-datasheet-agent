@@ -102,13 +102,8 @@ Rule: a value without evidence found in the source text is flagged as
 - UI: server-rendered Jinja2 templates + HTMX (no SPA)
 - Storage: SQLite (runs, field decisions, cost log, registered shops)
 - PDF text: pdfplumber
-- LLM: provider-agnostic client interface with two implementations:
-  - Anthropic API with structured output (tool use) – default,
-    used in M2–M4
-  - Ollama (local, OpenAI-compatible endpoint) with
-    `qwen3:8b` – added in M5 for the model comparison; thinking
-    mode disabled for extraction; structured output via tool calling,
-    fallback to JSON mode with Pydantic validation
+- LLM: provider-agnostic client interface. The implementation in
+  M2–M5 is the Anthropic API with structured output (tool use)
 - Shopware 6: local instance via Docker, must run natively on arm64
   (Apple Silicon); Admin API via OAuth client_credentials
 - Mapping: schema fields → product custom fields (one custom field
@@ -121,7 +116,7 @@ Modules:
 - `core/` – schema loader, dynamic model builder, unit conversion
 - `ingest/` – PDF to text
 - `extraction/` – prompt builder, LLM client interface, Anthropic
-  client, Ollama client, evidence check
+  client, evidence check
 - `shopware/` – API client (auth, search, read and patch product,
   create or align custom field set from schema)
 - `review/` – FastAPI routes + templates
@@ -163,18 +158,20 @@ Modules:
 
 ### 6.1 Setup
 - Gold sets per category in `evals/<category>/gold/*.json`
-  - `coffee_machine`: 10 real manufacturer datasheets
+  - `coffee_machine`: 9 real manufacturer datasheets; a 10th is
+    optional
   - `monitor` (stretch): 5 datasheets
 - Arms: each model + prompt combination is one arm
-  - `sonnet` – Claude Sonnet, zero-shot (baseline)
-  - `haiku` – Claude Haiku, zero-shot
-  - `haiku-fewshot` – Claude Haiku with one worked example in the
-    prompt
-  - `qwen3-8b-local` – qwen3:8b via Ollama on the local machine,
-    zero-shot, thinking disabled (data never leaves the machine)
+  - `sonnet` – Claude Sonnet 5.5, zero-shot (baseline)
+  - `haiku` – Claude Haiku 5.5, zero-shot
+  - `haiku-fewshot` – Claude Haiku 5.5 with the few-shot example
 - Each arm runs every document 3 times (self-consistency)
-- Evals do not need Shopware; stop the Shopware container during
-  local model runs to free memory
+- Evals do not need Shopware
+- Transient API errors (429, 529, 5xx, timeouts) are retried with
+  exponential backoff, up to 4 attempts. A final failure is stored
+  as `api` or `model` (no tool call, or the tool input does not
+  match the schema). Gate 1 counts model failures only. API
+  failures are listed in the report and are run again on resume.
 
 ### 6.2 Gold labelling
 - Gold templates are pre-filled with baseline output – this is NOT
@@ -187,26 +184,62 @@ Modules:
   (e.g. rated vs. max power, dimensions with or without handles).
 - Templates where arms disagree are reviewed last and most carefully.
 - The few-shot example document is excluded from the gold set.
+- Draft labels were produced by Claude Opus 5.5 (effort: high) from
+  the PDF. A human checks every field against the PDF before
+  `reviewed` becomes true. `labelled_by` is
+  `Claude Opus 5.5 (high), draft` while `reviewed` is false, and
+  `Claude Opus 5.5 (high), human-reviewed` once `reviewed` is true.
 
 ### 6.3 Gates (each arm vs. baseline)
-- Gate 1 – Schema: parse rate of valid structured output
+- Gate 1 – Schema: parse rate of valid structured output. Only
+  `model` failures count. `api` failures are excluded and listed.
 - Gate 2 – Quality: field accuracy vs. gold
   - exact match for strings/bools (normalized)
   - numeric match within ±2 % tolerance
   - null correctness (field truly absent → must be null)
   - hallucination rate: values whose evidence is not in the source
-- Gate 3 – Cost: cost per document at p50 AND p95 vs. baseline.
-  The local arm has no API cost; report it as 0 € marginal cost
-  and state clearly that hardware and energy are not included.
+- Gate 3 – Cost: cost per document at p50 AND p95 vs. baseline,
+  in USD. Thinking tokens are billed as output tokens
+  (`output_tokens` already includes them; `thinking_tokens` is
+  recorded and is not added a second time). Prices are not in
+  code and are not fetched. `evals/pricing.yaml` is maintained by
+  hand. It lists `source_url`, `retrieved`, `currency`, and per
+  model a list of tiers. Each tier has `max_input_tokens` (null
+  means no upper limit) and input and output rates in USD per 1M
+  tokens. The first tier whose `max_input_tokens` is greater than
+  or equal to the request's input tokens applies; the whole
+  request pays that tier. Each run copies the file to
+  `evals/results/<run-id>/pricing.yaml` and does not modify the
+  original. The run fails if an arm's model is missing.
 - Gate 4 – Stability: self-consistency across the 3 runs
 
 ### 6.4 Review & report
 - Every disagreement with gold is classified in a review file as
   `correct`, `regression`, or `tie` (different but factually right)
-- `evals/report.md` contains: gate results per arm, Pareto table
-  (quality vs. cost, latency p50/p95), price source per arm,
-  hardware used for the local arm (MacBook Air M4, 16 GB)
-- No winner is declared before gold labels are complete
+- A live run writes `evals/report.md`, `evals/report/pareto.png`,
+  `evals/report/runs.png`, and `evals/<category>/review.csv`.
+  The report contains: gate results per arm, a per-field accuracy
+  table (rows are fields, columns are arms), Pareto table
+  (quality vs. cost, latency p50/p95), and the price source per
+  arm (tier rates, retrieved date, source URL, currency).
+  - `pareto.png`: one point per arm, x = cost per document p50 in
+    USD on a log scale with an error bar to p95, y = field
+    accuracy vs. gold, Pareto front drawn, points labelled with
+    arm names
+  - `runs.png`: one point per document run, one colour per arm,
+    x = latency in seconds, y = field accuracy for that document
+- matplotlib is an `evals` dependency group, not a runtime
+  dependency of the review app
+- A dry run (`--dry-run`) writes the report, both plots, and the
+  review file only under `evals/results/<run-id>/`. It does not
+  write `evals/report.md`, `evals/report/`, or the category
+  review file.
+- `--include-unreviewed` scores drafts and marks the report
+  preliminary
+- No winner is named until every coffee_machine gold file is
+  marked reviewed: true, and a dry run never names one. The
+  winner is then the arm with the highest field accuracy; cost
+  p50 breaks a tie.
 
 ## 7. Testing
 - Unit tests: schema loading and validation, dynamic model building,
@@ -247,12 +280,19 @@ Day 3
   "Kaffeemaschine" tab.
 
 Day 4
-- M5: Ollama client, eval runner, gold templates, CONVENTIONS.md,
-  start labelling; local arm runs overnight
+- M5: Eval runner for the three Claude arms (Sonnet 5.5 zero-shot,
+  Haiku 5.5 zero-shot, Haiku 5.5 few-shot), scoring, gates, review
+  file, and report. Gold drafts stay reviewed: false until a human
+  checks them. Verify: a dry run with --include-unreviewed writes
+  the report and both plots under evals/results/<run-id>/ and
+  names no winner.
+- M5.1 (not part of M5): hosted non-Anthropic arms, Mistral Small 4
+  via la Plateforme for EU hosting and Gemini 3.5 Flash-Lite,
+  through one OpenAI-compatible client.
 
 Day 5
-- M5 finished: labelling complete, review file, report with all four
-  gates
+- M5 finished: human review sets reviewed: true, review file
+  classifications filled, live report with all four gates
 - M6: README with setup, demo GIF, eval results, and
   "Where the agent was wrong" section
 - Stretch, if time allows: `monitor` schema + 5-document gold set,
@@ -291,14 +331,17 @@ Day 5
 - Attributes are stored as custom fields, not properties: faster to
   implement and sufficient for the prototype. Properties (filterable
   in the storefront) are a documented follow-up, not part of scope.
-- LLM providers: Anthropic as default for development; a local
-  model via Ollama is added only for the comparison, to evaluate an
-  on-premise option for clients whose data must not leave their
-  infrastructure. Hosted EU providers are a documented follow-up,
-  not part of scope.
+- LLM providers: Anthropic for M2–M5. Hosted non-Anthropic models
+  are M5.1 (Mistral Small 4 via la Plateforme for EU hosting, and
+  Gemini 3.5 Flash-Lite) through one OpenAI-compatible client, and
+  are not part of M5.
 - Evaluation method: arms vs. baseline with four gates, gold labels
   from reviewed templates, review classification
   correct / regression / tie.
+- Eval prices live in evals/pricing.yaml, maintained by hand, with
+  the source URL, the retrieved date, and the currency. The runner
+  copies that file into the run directory. It does not fetch prices
+  and does not hardcode them.
 - Common fields: the schema loader appends manufacturer,
   model_name and description to every category schema; category
   YAML files contain only category-specific fields.
@@ -373,14 +416,15 @@ Day 5
   1534 vs 1559). pdfplumber stays. PyMuPDF is AGPL and is not
   a dependency.
 - No winner is named until every coffee_machine gold file is
-  marked reviewed: true; the stretch goal waits on that.
+  marked reviewed: true; the stretch goal waits on that. The
+  winner is the arm with the highest field accuracy; cost p50
+  breaks a tie. A dry run does not name a winner.
 - Shopware integration via App System, not a plugin: no PHP code in
   the shop, the FastAPI service stays the backend, and the approach
   also works with Shopware Cloud. A plugin would be the alternative
   for on-premise-only shops.
 - The review app runs in Docker so Shopware can reach it by service
-  name. Evals (M5) and Ollama run on the host with uv, outside
-  Docker.
+  name. Evals (M5) run on the host with uv, outside Docker.
 - Shop URL from app registration: Shopware sends the browser URL
   (for example http://localhost:8080). The app stores it and uses it
   only to identify the shop and as Content-Security-Policy
