@@ -381,3 +381,12 @@ Day 5
 - The review app runs in Docker so Shopware can reach it by service
   name. Evals (M5) and Ollama run on the host with uv, outside
   Docker.
+- Shop URL from app registration: Shopware sends the browser URL
+  (for example http://localhost:8080). The app stores it and uses it
+  only to identify the shop and as Content-Security-Policy
+  frame-ancestors. It is not the Admin API host. Calls from the app
+  container go to SHOPWARE_URL (http://shopware in Compose).
+- Dockware's PHP-FPM does not read the container APP_URL, so the
+  shopware service sets SHOP_DOMAIN=localhost:8080. That origin is
+  sent at registration and used for frame-ancestors. Admin API calls
+  still go to SHOPWARE_URL.
