@@ -305,13 +305,17 @@ matrix, without `--dry-run`, is about $1–$3.
 ## Iteration
 
 The first run found specification gaps, not model errors. Numeric fields
-were correct for all arms in both runs.
+were correct for all arms in v1 and v3.
 
-v1 is [evals/history/v1/report.md](evals/history/v1/report.md). v2 is the
+v2 was discarded because the manufacturer prompt named gold brands (JURA,
+Siemens) and the report had no hallucination rate, so Sonnet returned
+Siemens with empty evidence on bosch_tie20301.
+
+v1 is [evals/history/v1/report.md](evals/history/v1/report.md). v3 is the
 current [evals/report.md](evals/report.md).
 
-| arm | field accuracy v1 | field accuracy v2 | manufacturer v1 | manufacturer v2 | model_name v1 | model_name v2 | cost p50 v1 (USD) | cost p50 v2 (USD) |
+| arm | field accuracy v1 | field accuracy v3 | manufacturer v1 | manufacturer v3 | model_name v1 | model_name v3 | cost p50 v1 (USD) | cost p50 v3 (USD) |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| sonnet | 0.946 | 1.000 | 0.714 | 1.000 | 0.750 | 1.000 | 0.018110 | 0.018064 |
-| haiku | 0.932 | 1.000 | 0.571 | 1.000 | 0.750 | 1.000 | 0.000930 | 0.001009 |
-| haiku-fewshot | 0.950 | 1.000 | 0.762 | 1.000 | 0.750 | 1.000 | 0.001329 | 0.001365 |
+| sonnet | 0.946 | 1.000 | 0.714 | 1.000 | 0.750 | 1.000 | 0.018110 | 0.018130 |
+| haiku | 0.932 | 1.000 | 0.571 | 1.000 | 0.750 | 1.000 | 0.000930 | 0.001016 |
+| haiku-fewshot | 0.950 | 1.000 | 0.762 | 1.000 | 0.750 | 1.000 | 0.001329 | 0.001336 |

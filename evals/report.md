@@ -5,11 +5,11 @@ None.
 
 ## Gates
 
-| arm | parse rate | field accuracy | cost p50 (USD) | cost p95 (USD) | stability | accuracy vs sonnet | cost p50 vs sonnet |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| sonnet | 1.000 | 1.000 | 0.018064 | 0.076830 | 1.000 | — | — |
-| haiku | 1.000 | 1.000 | 0.001009 | 0.004093 | 1.000 | +0.000 | 0.06× (16.7× cheaper) |
-| haiku-fewshot | 1.000 | 1.000 | 0.001365 | 0.004390 | 1.000 | +0.000 | 0.08× (12.5× cheaper) |
+| arm | parse rate | field accuracy | hallucination rate | cost p50 (USD) | cost p95 (USD) | stability | accuracy vs sonnet | cost p50 vs sonnet |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| sonnet | 1.000 | 1.000 | 0.022 | 0.018130 | 0.076746 | 1.000 | — | — |
+| haiku | 1.000 | 1.000 | 0.033 | 0.001016 | 0.004094 | 1.000 | +0.000 | 0.06× (16.7× cheaper) |
+| haiku-fewshot | 1.000 | 1.000 | 0.026 | 0.001336 | 0.004352 | 1.000 | +0.000 | 0.07× (14.3× cheaper) |
 
 ## Field accuracy
 
@@ -26,13 +26,40 @@ None.
 | manufacturer | 1.000 | 1.000 | 1.000 |
 | model_name | 1.000 | 1.000 | 1.000 |
 
+## Hallucinations
+
+| arm | document | run | field | value |
+| --- | --- | --- | --- | --- |
+| sonnet | delonghi_ecam29x.pdf | 1 | has_grinder | true |
+| sonnet | delonghi_ecam29x.pdf | 2 | has_grinder | true |
+| sonnet | delonghi_ecam29x.pdf | 3 | has_grinder | true |
+| sonnet | jura_a9_a900.pdf | 1 | water_tank_liters | 1.1 |
+| sonnet | jura_a9_a900.pdf | 2 | water_tank_liters | 1.1 |
+| sonnet | jura_a9_a900.pdf | 3 | water_tank_liters | 1.1 |
+| haiku | delonghi_ecam29x.pdf | 1 | has_grinder | true |
+| haiku | delonghi_ecam29x.pdf | 2 | has_grinder | true |
+| haiku | delonghi_ecam29x.pdf | 3 | has_grinder | true |
+| haiku | jura_a9_a900.pdf | 1 | water_tank_liters | 1.1 |
+| haiku | jura_a9_a900.pdf | 1 | has_grinder | true |
+| haiku | jura_a9_a900.pdf | 2 | water_tank_liters | 1.1 |
+| haiku | jura_a9_a900.pdf | 2 | has_grinder | true |
+| haiku | jura_a9_a900.pdf | 3 | water_tank_liters | 1.1 |
+| haiku | jura_a9_a900.pdf | 3 | has_grinder | true |
+| haiku-fewshot | jura_a9_a900.pdf | 1 | water_tank_liters | 1.1 |
+| haiku-fewshot | jura_a9_a900.pdf | 1 | has_grinder | true |
+| haiku-fewshot | jura_a9_a900.pdf | 2 | water_tank_liters | 1.1 |
+| haiku-fewshot | jura_a9_a900.pdf | 2 | has_grinder | true |
+| haiku-fewshot | jura_a9_a900.pdf | 3 | water_tank_liters | 1.1 |
+| haiku-fewshot | jura_a9_a900.pdf | 3 | has_grinder | true |
+| haiku-fewshot | melitta_avanza_f270-100.pdf | 2 | has_grinder | true |
+
 ## Pareto
 
 | arm | field accuracy | cost p50 (USD) | cost p95 (USD) | latency p50 (s) | latency p95 (s) | on front |
 | --- | --- | --- | --- | --- | --- | --- |
-| sonnet | 1.000 | 0.018064 | 0.076830 | 5.452232 | 6.334711 | no |
-| haiku | 1.000 | 0.001009 | 0.004093 | 4.013633 | 6.812434 | yes |
-| haiku-fewshot | 1.000 | 0.001365 | 0.004390 | 5.839563 | 7.524924 | no |
+| sonnet | 1.000 | 0.018130 | 0.076746 | 5.258791 | 6.023830 | no |
+| haiku | 1.000 | 0.001016 | 0.004094 | 4.535370 | 6.230825 | yes |
+| haiku-fewshot | 1.000 | 0.001336 | 0.004352 | 5.758395 | 7.630489 | no |
 
 ![Pareto](report/pareto.png)
 
