@@ -14,7 +14,11 @@ SUPPORTED_UNITS = ("mm", "cm", "m", "g", "kg", "ml", "l", "W", "kW", "bar")
 
 # Appended to every category. description is generated text, not a measured attribute.
 COMMON_FIELDS = (
-    {"name": "manufacturer", "type": "str", "description": "Manufacturer"},
+    {
+        "name": "manufacturer",
+        "type": "str",
+        "description": "Brand name as printed (e.g. JURA, Siemens), not the legal company name",
+    },
     {
         "name": "model_name",
         "type": "str",

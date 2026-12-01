@@ -33,6 +33,11 @@ fields:
 
     assert names == ["weight_grams", "manufacturer", "model_name", "description"]
     assert names.count("manufacturer") == 1
+    manufacturer = schema["fields"][-3]
+    assert manufacturer["name"] == "manufacturer"
+    assert manufacturer["description"] == (
+        "Brand name as printed (e.g. JURA, Siemens), not the legal company name"
+    )
     model_name = schema["fields"][-2]
     assert model_name["name"] == "model_name"
     assert model_name["description"] == (
