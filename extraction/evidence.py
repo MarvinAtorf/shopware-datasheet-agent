@@ -82,6 +82,12 @@ def normalize_for_evidence(text: str) -> str:
     return normalized.casefold()
 
 
+def quote_in_source(evidence: str, normalized_source: str) -> bool:
+    """True when the quote is a non-empty contiguous piece of the normalized source."""
+    normalized_quote = normalize_for_evidence(evidence)
+    return bool(normalized_quote) and normalized_quote in normalized_source
+
+
 def assess_fields(
     schema: dict[str, Any],
     source_text: str,
@@ -112,11 +118,11 @@ def _assess_field(
         return FieldAssessment("missing")
     if field["name"] == "description":
         return FieldAssessment("generated")
-    normalized_quote = normalize_for_evidence(evidence)
-    if not normalized_quote or normalized_quote not in normalized_source:
+    if not quote_in_source(evidence, normalized_source):
         return FieldAssessment("unsupported")
     if field["type"] not in ("int", "float"):
         return FieldAssessment("supported")
+    normalized_quote = normalize_for_evidence(evidence)
     quantities = _quantities(normalized_quote, field.get("unit"), field["type"] == "int")
     if not quantities:
         return FieldAssessment("unverified")

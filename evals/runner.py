@@ -18,7 +18,7 @@ from evals.gold import GoldDocument, GoldError, load_fewshot, load_gold
 from evals.pricing import PriceList, PricingError, call_cost, prepare_prices
 from evals.records import StoredRun
 from evals.report import image_link, render_report, write_plots, write_review
-from evals.score import field_names, judgements_for, run_points_for, summarize
+from evals.score import field_names, hallucinations, judgements_for, run_points_for, summarize
 from extraction.anthropic import AnthropicClient, ExtractionError
 from extraction.result import ExtractionResult, ExtractionUsage
 from ingest.pdf import IngestError, extract_text
@@ -112,6 +112,12 @@ def run_evaluation(
                 client_factory,
             )
     records = _ordered_records(scored, stored, runs)
+    pdf_dir = root / "evals" / category / "pdfs"
+    cache: dict[str, str] = {}
+    sources = {
+        document.document: _pdf_text(pdf_dir, document.document, cache)
+        for document in scored
+    }
     _write_outputs(
         layout=layout,
         schema=schema,
@@ -119,6 +125,7 @@ def run_evaluation(
         unreviewed=unreviewed,
         records=records,
         prices=prices,
+        sources=sources,
         dry_run=dry_run,
         preliminary=any(not document.reviewed for document in scored),
     )
@@ -380,11 +387,13 @@ def _write_outputs(
     unreviewed: list[GoldDocument],
     records: list[StoredRun],
     prices: PriceList,
+    sources: dict[str, str],
     dry_run: bool,
     preliminary: bool,
 ) -> None:
     names = [arm.name for arm in ARMS]
-    stats = summarize(names, scored, records, schema)
+    stats = summarize(names, scored, records, schema, sources)
+    found = hallucinations(names, scored, records, schema, sources)
     points = run_points_for(scored, records, schema)
     write_plots(
         layout.pareto_png,
@@ -423,6 +432,7 @@ def _write_outputs(
         prices=prices,
         arm_models={arm.name: arm.model for arm in ARMS},
         api_failures=failures,
+        hallucinations=found,
         pareto_image=image_link(layout.report_md, layout.pareto_png),
         runs_image=image_link(layout.report_md, layout.runs_png),
     )

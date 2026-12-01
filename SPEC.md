@@ -184,6 +184,11 @@ Modules:
   (e.g. rated vs. max power, dimensions with or without handles).
 - Templates where arms disagree are reviewed last and most carefully.
 - The few-shot example document is excluded from the gold set.
+- Known limitation: the few-shot example is a De'Longhi ESAM 3000.B,
+  and gold document `delonghi_ecam29x` is also De'Longhi. The
+  `haiku-fewshot` arm sees "De'Longhi" in its example. The impact is
+  small because the brand is also printed in the ECAM manual. The
+  example is not replaced.
 - Draft labels were produced by Claude Opus 5.5 (effort: high) from
   the PDF. A human checks every field against the PDF before
   `reviewed` becomes true. `labelled_by` is
@@ -197,7 +202,12 @@ Modules:
   - exact match for strings/bools (normalized)
   - numeric match within ±2 % tolerance
   - null correctness (field truly absent → must be null)
-  - hallucination rate: values whose evidence is not in the source
+  - hallucination rate: a non-null value on any field except
+    `description` whose evidence is empty or not found in the source
+    after evidence normalisation. Uncertain fields are included. The
+    rate is that count divided by every non-description field on
+    successful runs. API and model failures are excluded. The report
+    lists each hallucinated value (arm, document, run, field, value).
 - Gate 3 – Cost: cost per document at p50 AND p95 vs. baseline,
   in USD. Thinking tokens are billed as output tokens
   (`output_tokens` already includes them; `thinking_tokens` is
@@ -218,10 +228,11 @@ Modules:
   `correct`, `regression`, or `tie` (different but factually right)
 - A live run writes `evals/report.md`, `evals/report/pareto.png`,
   `evals/report/runs.png`, and `evals/<category>/review.csv`.
-  The report contains: gate results per arm, a per-field accuracy
-  table (rows are fields, columns are arms), Pareto table
-  (quality vs. cost, latency p50/p95), and the price source per
-  arm (tier rates, retrieved date, source URL, currency).
+  The report contains: gate results per arm, including hallucination
+  rate, a per-field accuracy table (rows are fields, columns are
+  arms), a list of hallucinated values, a Pareto table (quality vs.
+  cost, latency p50/p95), and the price source per arm (tier rates,
+  retrieved date, source URL, currency).
   - `pareto.png`: one point per arm, x = cost per document p50 in
     USD on a log scale with an error bar to p95, y = field
     accuracy vs. gold, Pareto front drawn, points labelled with

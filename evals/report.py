@@ -1,13 +1,14 @@
 """Markdown report, plots, and the disagreement review file."""
 
 import csv
+import json
 import os
 from pathlib import Path
 
 from evals.pareto import ParetoPoint, pareto_front
 from evals.pricing import PriceList, Tier
 from evals.records import StoredRun
-from evals.score import ArmStats, RunPoint, pareto_points
+from evals.score import ArmStats, Hallucination, RunPoint, pareto_points
 
 PROVENANCE = (
     "Gold labels were drafted by Claude Opus 5.5 (effort: high) from the PDFs, "
@@ -36,6 +37,7 @@ def render_report(
     prices: PriceList,
     arm_models: dict[str, str],
     api_failures: list[StoredRun],
+    hallucinations: list[Hallucination],
     pareto_image: str | None,
     runs_image: str | None,
 ) -> str:
@@ -65,6 +67,8 @@ def render_report(
         ["", "## Gates", "", _gate_table(stats, prices.currency), "", "## Field accuracy", ""]
     )
     lines.append(_field_table(stats, field_names))
+    lines.extend(["", "## Hallucinations", ""])
+    lines.extend(_hallucination_lines(hallucinations))
     lines.extend(["", "## Pareto", "", _pareto_table(stats, prices.currency)])
     if pareto_image is not None:
         lines.extend(["", f"![Pareto]({pareto_image})"])
@@ -200,11 +204,11 @@ def image_link(report_path: Path, image_path: Path) -> str:
 def _gate_table(stats: list[ArmStats], currency: str) -> str:
     baseline = next((stat for stat in stats if stat.arm == "sonnet"), None)
     header = (
-        "| arm | parse rate | field accuracy | "
+        "| arm | parse rate | field accuracy | hallucination rate | "
         f"cost p50 ({currency}) | cost p95 ({currency}) | stability | "
         "accuracy vs sonnet | cost p50 vs sonnet |"
     )
-    rule = "| --- | --- | --- | --- | --- | --- | --- | --- |"
+    rule = "| --- | --- | --- | --- | --- | --- | --- | --- | --- |"
     rows = [header, rule]
     for stat in stats:
         rows.append(
@@ -214,6 +218,7 @@ def _gate_table(stats: list[ArmStats], currency: str) -> str:
                     stat.arm,
                     _fmt_ratio(stat.parse_rate),
                     _fmt_ratio(stat.accuracy),
+                    _fmt_ratio(stat.hallucination_rate),
                     _fmt_number(stat.cost_p50),
                     _fmt_number(stat.cost_p95),
                     _fmt_ratio(stat.stability),
@@ -241,6 +246,21 @@ def _field_table(stats: list[ArmStats], names: list[str]) -> str:
         cells = [_fmt_ratio(stat.field_accuracy.get(name)) for stat in stats]
         rows.append("| " + " | ".join([name, *cells]) + " |")
     return "\n".join(rows)
+
+
+def _hallucination_lines(found: list[Hallucination]) -> list[str]:
+    if not found:
+        return ["None."]
+    rows = [
+        "| arm | document | run | field | value |",
+        "| --- | --- | --- | --- | --- |",
+    ]
+    for item in found:
+        value = json.dumps(item.value, ensure_ascii=False).replace("|", "\\|").replace("\n", " ")
+        rows.append(
+            f"| {item.arm} | {item.document} | {item.run} | {item.field} | {value} |"
+        )
+    return rows
 
 
 def _pareto_table(stats: list[ArmStats], currency: str) -> str:

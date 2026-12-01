@@ -24,7 +24,7 @@ from evals.pricing import PricingError, call_cost, load_prices, select_tier
 from evals.records import StoredRun
 from evals.report import render_report, write_plots, write_review
 from evals.runner import _winner, run_evaluation
-from evals.score import ArmStats, judgements_for, summarize, values_match
+from evals.score import ArmStats, hallucinations, judgements_for, summarize, values_match
 from extraction.anthropic import API_URL, AnthropicClient, ExtractionError
 from extraction.prompt import build_prompt
 from extraction.result import ExtractionResult, ExtractionUsage
@@ -263,7 +263,7 @@ def test_gate_report_counts_model_failures_and_lists_api_failures(tmp_path: Path
         _stored("sonnet", gold.document, 3, ok=False, error_kind="model", error="no tool call"),
         _stored("sonnet", gold.document, 4, ok=False, error_kind="api", error="overloaded"),
     ]
-    stats = summarize(["sonnet", "haiku"], [gold], records, SCHEMA)
+    stats = summarize(["sonnet", "haiku"], [gold], records, SCHEMA, {})
 
     assert stats[0].parse_rate == pytest.approx(2 / 3)
     assert stats[1].parse_rate is None
@@ -278,6 +278,7 @@ def test_gate_report_counts_model_failures_and_lists_api_failures(tmp_path: Path
         prices=prices,
         arm_models={"sonnet": "claude-sonnet-5-5", "haiku": "claude-haiku-5-5"},
         api_failures=[records[3]],
+        hallucinations=[],
         pareto_image=None,
         runs_image=None,
     )
@@ -293,6 +294,86 @@ def test_gate_report_counts_model_failures_and_lists_api_failures(tmp_path: Path
     assert "| weight_grams |" in text
     assert "| manufacturer |" in text
     assert "| model_name |" in text
+    assert "| description |" not in text
+
+
+def test_hallucination_rate_includes_uncertain_fields_and_skips_description(
+    tmp_path: Path,
+) -> None:
+    gold = _gold(uncertain={"manufacturer": "logo only"})
+    source = "Weight: 100 g. Model W1."
+    supported = _stored(
+        "sonnet",
+        gold.document,
+        1,
+        ok=True,
+        values={
+            "weight_grams": 999,
+            "manufacturer": None,
+            "model_name": "W1",
+            "description": "Generated without a quote.",
+        },
+        evidence={
+            "weight_grams": "100 g",
+            "manufacturer": "",
+            "model_name": "W1",
+            "description": "",
+        },
+    )
+    leaked = _stored(
+        "sonnet",
+        gold.document,
+        2,
+        ok=True,
+        values={
+            "weight_grams": None,
+            "manufacturer": "Siemens",
+            "model_name": "W1",
+            "description": "Still generated.",
+        },
+        evidence={
+            "weight_grams": "",
+            "manufacturer": "",
+            "model_name": "not in the sheet",
+            "description": "",
+        },
+    )
+    failed = _stored(
+        "sonnet",
+        gold.document,
+        3,
+        ok=False,
+        error_kind="model",
+        error="no tool call",
+    )
+    records = [supported, leaked, failed]
+    found = hallucinations(["sonnet"], [gold], records, SCHEMA, {gold.document: source})
+
+    assert [(item.run, item.field, item.value) for item in found] == [
+        (2, "manufacturer", "Siemens"),
+        (2, "model_name", "W1"),
+    ]
+    stats = summarize(["sonnet", "haiku"], [gold], records, SCHEMA, {gold.document: source})
+    assert stats[0].hallucination_rate == pytest.approx(2 / 6)
+    assert stats[1].hallucination_rate is None
+    text = render_report(
+        stats=stats,
+        field_names=["weight_grams", "manufacturer", "model_name"],
+        unreviewed_names=[],
+        preliminary=False,
+        dry_run=False,
+        winner=None,
+        no_winner_reason="not reviewed",
+        prices=load_prices(_write_prices(tmp_path / "pricing.yaml")),
+        arm_models={"sonnet": "claude-sonnet-5-5", "haiku": "claude-haiku-5-5"},
+        api_failures=[],
+        hallucinations=found,
+        pareto_image=None,
+        runs_image=None,
+    )
+    assert "hallucination rate" in text
+    assert _field_row(text, "sonnet")[3] == "0.333"
+    assert '| sonnet | widget.pdf | 2 | manufacturer | "Siemens" |' in text
     assert "| description |" not in text
 
 
@@ -317,6 +398,7 @@ def test_report_states_cost_as_a_ratio_and_accuracy_as_a_difference(tmp_path: Pa
             "haiku-fewshot": "claude-haiku-5-5",
         },
         api_failures=[],
+        hallucinations=[],
         pareto_image=None,
         runs_image=None,
     )
@@ -641,6 +723,7 @@ def _stored(
     *,
     ok: bool,
     values: dict | None = None,
+    evidence: dict | None = None,
     error_kind: str | None = None,
     error: str | None = None,
     cost_usd: float | None = 0.02,
@@ -655,7 +738,7 @@ def _stored(
         error_kind=error_kind,
         error=error,
         values=values,
-        evidence=None,
+        evidence=evidence,
         input_tokens=20 if ok else None,
         output_tokens=10 if ok else None,
         thinking_tokens=4 if ok else None,
@@ -669,6 +752,7 @@ def _stats(arm: str, accuracy: float, cost: float) -> ArmStats:
         arm=arm,
         parse_rate=1,
         accuracy=accuracy,
+        hallucination_rate=None,
         cost_p50=cost,
         cost_p95=cost,
         latency_p50=1,
