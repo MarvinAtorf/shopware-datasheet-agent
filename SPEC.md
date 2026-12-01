@@ -6,29 +6,46 @@ product data in a Shopware 6 shop. An LLM extracts structured attributes
 based on a configurable category schema, a human reviews and approves
 them, and only approved data is written to Shopware via the Admin API.
 
+The review happens inside the Shopware admin. An action button
+"Datenblatt prüfen" on the product detail page opens the review UI in a
+modal (iframe) for that product. The FastAPI service is the app server
+of a Shopware App (App System).
+
 The system is category-agnostic: adding a product category means adding
 one schema file, not writing code.
 
-Timebox: 4 working days – clickable prototype (M1–M4) in 2 days,
-evaluation and documentation (M5–M6) in 2 days.
+Timebox: 5 working days – standalone prototype (M1–M4) in 2 days,
+Docker and Shopware App (M4.1–M4.2) in 1 day, evaluation and
+documentation (M5–M6) in 2 days.
 
 ## 2. Non-goals
-- No authentication / multi-user support
+- No own user management – requests are authenticated by Shopware App
+  signatures
 - No product creation – only updating existing products
 - No image extraction from PDFs
 - No automatic category detection – the user selects the category
 - No production deployment
+- No publishing to the Shopware Store
+- No Meteor Admin SDK styling – plain HTML inside the iframe
 
 ## 3. User flow
-1. User selects an existing Shopware product and a category schema,
-   then uploads a datasheet PDF.
-2. System extracts text and runs LLM extraction against the schema.
-3. Review page shows each field with: proposed value, current Shopware
+1. User opens an existing product in the Shopware admin and clicks
+   the action button "Datenblatt prüfen". The product comes from the
+   action button context; there is no product search in this flow.
+2. A modal opens with the review UI. User selects a category schema
+   and uploads a datasheet PDF.
+3. System extracts text and runs LLM extraction against the schema.
+4. Review page shows each field with: proposed value, current Shopware
    value, and the source quote from the PDF (evidence).
-4. User edits, accepts, or rejects each field.
-5. User clicks "Approve" → system writes accepted fields to Shopware.
-6. Every run is logged (model, category, tokens, cost, duration,
+5. User edits, accepts, or rejects each field.
+6. User clicks "Approve" → system writes accepted fields to Shopware
+   with the credentials from the app registration.
+7. Every run is logged (model, category, tokens, cost, duration,
    decisions).
+
+Local development mode: the standalone UI from M4 (product search,
+then steps 2–7) stays available on http://localhost:8000 and uses the
+credentials from `.env`.
 
 ## 4. Data model
 
@@ -83,7 +100,7 @@ Rule: a value without evidence found in the source text is flagged as
 - Python 3.12, dependencies managed with uv
 - FastAPI, Pydantic v2 (dynamic models via `create_model`), PyYAML
 - UI: server-rendered Jinja2 templates + HTMX (no SPA)
-- Storage: SQLite (runs, field decisions, cost log)
+- Storage: SQLite (runs, field decisions, cost log, registered shops)
 - PDF text: pdfplumber
 - LLM: provider-agnostic client interface with two implementations:
   - Anthropic API with structured output (tool use) – default,
@@ -93,11 +110,11 @@ Rule: a value without evidence found in the source text is flagged as
     mode disabled for extraction; structured output via tool calling,
     fallback to JSON mode with Pydantic validation
 - Shopware 6: local instance via Docker, must run natively on arm64
-  (Apple Silicon); Admin API with integration credentials
-  (OAuth client_credentials)
+  (Apple Silicon); Admin API via OAuth client_credentials
 - Mapping: schema fields → product custom fields (one custom field
   set per category, `custom_<category>_<field>`), description →
   product description
+- The review app runs as a Docker service next to Shopware (M4.1).
 
 Modules:
 - `schemas/` – category YAML files
@@ -105,10 +122,42 @@ Modules:
 - `ingest/` – PDF to text
 - `extraction/` – prompt builder, LLM client interface, Anthropic
   client, Ollama client, evidence check
-- `shopware/` – API client (auth, read product, patch product,
-  create custom field set from schema if missing)
+- `shopware/` – API client (auth, search, read and patch product,
+  create or align custom field set from schema)
 - `review/` – FastAPI routes + templates
+- `shopware_app/` – registration, signature checks, action button,
+  session tokens
+- `shopware-app/DatasheetAgent/manifest.xml` – app manifest
 - `evals/` – gold sets, runner, review file, report
+
+### 5.1 Shopware App
+- Manifest in `shopware-app/DatasheetAgent/manifest.xml`, installed
+  into the Shopware container under `custom/apps/DatasheetAgent` and
+  activated with `bin/console app:install --activate DatasheetAgent`.
+- Registration handshake: `/app/register` and `/app/confirm`. The app
+  verifies the shop signature, answers with the proof, and stores per
+  shop: shop id, shop URL, API key, secret key, shop secret (SQLite).
+  These credentials replace the manually created integration for the
+  review flow.
+- Action button on entity `product`, view `detail`. Shopware calls the
+  app server-to-server; the app verifies the `shopware-shop-signature`
+  header and answers with `openModal` and an iframe URL for that
+  product.
+- Iframe requests: the first request is verified via the signed query
+  parameters. The app then issues a short-lived session token (HMAC
+  with the app secret, 30 min TTL) that carries shop id and product
+  id. The token is passed in the URL and in an HTMX header for all
+  following requests. No cookies: third-party cookies inside an
+  iframe on http://localhost are not reliable.
+- A session token is valid only for the product it was issued for.
+  Approve writes only to that product.
+- Framing: responses for the iframe set
+  `Content-Security-Policy: frame-ancestors <registered shop URL>`.
+- Two base URLs: APP_URL_INTERNAL for Shopware → app calls inside the
+  Docker network (e.g. http://app:8000) and APP_URL_PUBLIC for the
+  browser (e.g. http://localhost:8000). The manifest uses the internal
+  URL for registration and the action button, the public URL for the
+  iframe.
 
 ## 6. Quality & evals
 
@@ -165,6 +214,11 @@ Modules:
 - Invalid schema files must fail with a clear error message
 - Shopware client tested against mocked HTTP (respx)
 - One end-to-end test with a fixture PDF and mocked LLM response
+- Shopware App: signature verification (valid, invalid, wrong shop),
+  registration proof, confirmation stores credentials, action button
+  returns openModal, iframe request without valid signature or token
+  returns 401, expired session token returns 401, a token issued for
+  one product cannot approve another product
 - `pytest` must pass before each milestone is considered done
 
 ## 8. Milestones (each ends with a verifiable result)
@@ -181,10 +235,22 @@ Day 2
   approve writes to Shopware
 
 Day 3
+- M4.1: Review app runs as Docker service next to Shopware (required:
+  Shopware must reach the app server). Verify: `docker compose up -d`,
+  app answers on http://localhost:8000, Shopware container reaches
+  http://app:8000.
+- M4.2: Shopware App: manifest, registration, signature checks, action
+  button, review UI in the admin modal, approve writes with the
+  registered credentials. Verify: install the app in the dockware
+  container, open product SWDEMO10001 in the admin, click
+  "Datenblatt prüfen", upload a PDF, approve, values visible in the
+  "Kaffeemaschine" tab.
+
+Day 4
 - M5: Ollama client, eval runner, gold templates, CONVENTIONS.md,
   start labelling; local arm runs overnight
 
-Day 4
+Day 5
 - M5 finished: labelling complete, review file, report with all four
   gates
 - M6: README with setup, demo GIF, eval results, and
@@ -204,12 +270,14 @@ Day 4
   demo product set in SHOPWARE_DEMO_PRODUCT_NUMBER.
 - No new dependencies without listing them in the plan first
 - All code comments and docstrings in English
-- Secrets (API keys, Shopware credentials) only via `.env`, never
-  committed; provide `.env.example`
+- Secrets (API keys, Shopware credentials, app secret) only via
+  `.env`, never committed; provide `.env.example`
 - Commits follow Conventional Commits:
   `<type>(<scope>): <summary>`, types feat, fix, test, docs,
   refactor, chore, eval; propose the message, never commit without
   approval
+- Commit a fix as soon as it is done, before continuing other work,
+  so fixes and features never end up in the same commit.
 - After each milestone: list changed files and how to verify
 
 ## 10. Decisions
@@ -278,19 +346,24 @@ Day 4
 - Known limitation: a value matching any number in the quote
   counts as supported, so swapped dimensions are not detected
   here. Gold labels in M5 catch that.
-- Product picker: Admin API search by product number or name;
-  the user selects one existing product.
+- Product picker (local development mode only): Admin API search
+  by product number or name; the user selects one existing
+  product. In the Shopware App flow the product comes from the
+  action button.
 - Shopware image: pinned image tag that publishes linux/arm64,
   verified with `docker manifest inspect` before use, with demo
   data. Shopware runs on host port 8080 (FastAPI uses 8000).
-- The integration is created manually in the Shopware admin;
-  the steps are documented in the README.
+- Credentials: the review flow inside Shopware uses the API key and
+  secret from the app registration. The manually created integration
+  (steps in the README) remains only for scripts/m1_verify.py and the
+  local development mode.
 - The M1 script lists existing products; the user sets one
   product number in SHOPWARE_DEMO_PRODUCT_NUMBER. That variable
   is optional.
 - .env variables: ANTHROPIC_API_KEY, SHOPWARE_URL,
   SHOPWARE_ACCESS_KEY_ID, SHOPWARE_SECRET_ACCESS_KEY,
-  SHOPWARE_DEMO_PRODUCT_NUMBER. The demo product number is
+  SHOPWARE_DEMO_PRODUCT_NUMBER, APP_NAME, APP_SECRET,
+  APP_URL_INTERNAL, APP_URL_PUBLIC. The demo product number is
   optional and is read only by scripts/m1_verify.py.
   Application code must never read it.
 - PDF text extraction: pdfplumber. Compared with PyMuPDF on the
@@ -301,3 +374,10 @@ Day 4
   a dependency.
 - No winner is named until every coffee_machine gold file is
   marked reviewed: true; the stretch goal waits on that.
+- Shopware integration via App System, not a plugin: no PHP code in
+  the shop, the FastAPI service stays the backend, and the approach
+  also works with Shopware Cloud. A plugin would be the alternative
+  for on-premise-only shops.
+- The review app runs in Docker so Shopware can reach it by service
+  name. Evals (M5) and Ollama run on the host with uv, outside
+  Docker.
