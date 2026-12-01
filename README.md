@@ -7,6 +7,16 @@ Milestone M3 checks each field's evidence and converts units. Milestone M4 is
 the review UI. Milestone M4.1 runs that UI in Docker next to Shopware.
 Milestone M4.2 is the Shopware App inside the admin.
 
+## Results
+
+v3 has the same field accuracy on every arm, no hallucinations, and haiku is about 17.8× cheaper than sonnet.
+
+![Cost vs. field accuracy per arm](evals/report/pareto.png)
+
+![Latency vs. field accuracy per document run](evals/report/runs.png)
+
+The full report is [evals/report.md](evals/report.md). The first run is [evals/history/v1/report.md](evals/history/v1/report.md).
+
 ## Requirements
 
 - Python 3.12
