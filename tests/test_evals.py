@@ -549,6 +549,34 @@ def test_report_states_cost_as_a_ratio_and_accuracy_as_a_difference(tmp_path: Pa
     assert "+0.020" not in text
 
 
+def test_cost_factor_uses_the_unrounded_costs(tmp_path: Path) -> None:
+    prices = load_prices(_write_prices(tmp_path / "pricing.yaml"))
+    text = render_report(
+        stats=[
+            _stats("sonnet", 1.0, 0.018130),
+            _stats("haiku", 1.0, 0.001016),
+        ],
+        field_names=[],
+        unreviewed_names=[],
+        preliminary=False,
+        dry_run=False,
+        winner=None,
+        no_winner_reason="dry run",
+        prices=prices,
+        arm_models={
+            "sonnet": "claude-sonnet-5-5",
+            "haiku": "claude-haiku-5-5",
+        },
+        api_failures=[],
+        hallucinations=[],
+        unsupported=[],
+        pareto_image=None,
+        runs_image=None,
+    )
+
+    assert _field_row(text, "haiku")[-1] == "0.06× (17.8× cheaper)"
+
+
 def test_plot_titles_mark_dry_run_and_preliminary(tmp_path: Path, monkeypatch) -> None:
     pytest.importorskip("matplotlib")
     import matplotlib.pyplot as plt

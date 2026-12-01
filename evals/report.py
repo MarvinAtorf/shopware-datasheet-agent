@@ -356,18 +356,22 @@ def _fmt_delta(value: float | None) -> str:
 
 
 def _fmt_cost_ratio(cost: float | None, baseline: float | None) -> str:
-    """Cost p50 as a multiple of the baseline, e.g. 0.05× (20× cheaper)."""
+    """Cost p50 as a multiple of the baseline, e.g. 0.05× (20× cheaper).
+
+    The displayed ratio is rounded. The cheaper or more-expensive factor
+    uses the unrounded costs.
+    """
     if cost is None or baseline is None or baseline <= 0 or cost <= 0:
         return "—"
-    shown = f"{cost / baseline:.2f}"
+    ratio = cost / baseline
+    shown = f"{ratio:.2f}"
     if shown == "0.00":
-        shown = f"{cost / baseline:.3g}"
-    shown_value = float(shown)
-    if shown_value == 1:
+        shown = f"{ratio:.3g}"
+    if float(shown) == 1:
         return "1.00×"
-    if shown_value < 1:
-        return f"{shown}× ({_fmt_times(1 / shown_value)}× cheaper)"
-    return f"{shown}× ({_fmt_times(shown_value)}× more expensive)"
+    if ratio < 1:
+        return f"{shown}× ({_fmt_times(baseline / cost)}× cheaper)"
+    return f"{shown}× ({_fmt_times(ratio)}× more expensive)"
 
 
 def _fmt_times(value: float) -> str:
