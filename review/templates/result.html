@@ -15,7 +15,9 @@
 {% elif run.approve_state == "failed" %}
 <h1>Approve failed</h1>
 <p>Shopware returned an error. You can retry.</p>
-<form method="post" action="/runs/{{ run.id }}/approve">
+{% set approve_url = path_for('/runs/' ~ run.id ~ '/approve', token, prefix) %}
+<form method="post" action="{{ approve_url }}"
+      {% if token %}hx-post="{{ approve_url }}" hx-target="#main" hx-select="#main" hx-swap="outerHTML"{% endif %}>
   <button type="submit">Approve again</button>
 </form>
 {% else %}
@@ -34,5 +36,5 @@
 <p id="shopware-status">Shopware status: {{ run.approve_status }}</p>
 {% endif %}
 <pre id="shopware-body">{{ run.approve_body or "" }}</pre>
-<p><a href="/runs/{{ run.id }}">Back to review</a></p>
+<p><a href="{{ path_for('/runs/' ~ run.id, token, prefix) }}">Back to review</a></p>
 {% endblock %}

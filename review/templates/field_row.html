@@ -13,15 +13,18 @@
   </td>
   <td>
     {% if row.error %}<p class="error">{{ row.error }}</p>{% endif %}
+    {% set accept_url = path_for('/runs/' ~ row.run_id ~ '/fields/' ~ row.field_name ~ '/accept', token, prefix) %}
+    {% set reject_url = path_for('/runs/' ~ row.run_id ~ '/fields/' ~ row.field_name ~ '/reject', token, prefix) %}
+    {% set edit_url = path_for('/runs/' ~ row.run_id ~ '/fields/' ~ row.field_name ~ '/edit', token, prefix) %}
     {% if row.show_accept %}
-    <form method="post" action="/runs/{{ row.run_id }}/fields/{{ row.field_name }}/accept" hx-post="/runs/{{ row.run_id }}/fields/{{ row.field_name }}/accept" hx-target="closest tr" hx-swap="outerHTML">
+    <form method="post" action="{{ accept_url }}" hx-post="{{ accept_url }}" hx-target="closest tr" hx-swap="outerHTML">
       <button type="submit">Accept</button>
     </form>
     {% endif %}
-    <form method="post" action="/runs/{{ row.run_id }}/fields/{{ row.field_name }}/reject" hx-post="/runs/{{ row.run_id }}/fields/{{ row.field_name }}/reject" hx-target="closest tr" hx-swap="outerHTML">
+    <form method="post" action="{{ reject_url }}" hx-post="{{ reject_url }}" hx-target="closest tr" hx-swap="outerHTML">
       <button type="submit">Reject</button>
     </form>
-    <form method="post" action="/runs/{{ row.run_id }}/fields/{{ row.field_name }}/edit" hx-post="/runs/{{ row.run_id }}/fields/{{ row.field_name }}/edit" hx-target="closest tr" hx-swap="outerHTML">
+    <form method="post" action="{{ edit_url }}" hx-post="{{ edit_url }}" hx-target="closest tr" hx-swap="outerHTML">
       <input name="value" value="{{ row.edit_value }}" aria-label="{{ row.field_name }}">
       {% if row.unit %}<span class="unit">{{ row.unit }}</span>{% endif %}
       <button type="submit">Save edit</button>

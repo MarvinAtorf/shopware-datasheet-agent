@@ -37,7 +37,7 @@
     .htmx-request.htmx-indicator { display: inline; }
   </style>
 </head>
-<body>
+<body{% if token %} hx-headers='{"X-Datasheet-Token": {{ token|tojson }}}'{% endif %}>
   <main id="main">
     {% block main %}{% endblock %}
   </main>

@@ -80,3 +80,53 @@ sent to that shop; the write path is covered by the TestClient tests.
   its name was missing. The bug was found in that manual test, not
   by the test suite. The suite only covered "set missing" and "set
   complete", not "set created by an older schema".
+
+## M4.1
+
+Times are Europe/Berlin on 2026-12-01.
+
+- 13:29 — plan approved with two changes: copy the whole build
+  context after the dependency layer, and take the container uid
+  from `APP_UID` (default 1000).
+- 13:31 — `uv run pytest`: 102 passed, 1 live test deselected.
+  `docker compose up -d --build` started the app as uid 1000.
+  http://localhost:8000 returned the review page. Product search
+  for `SWDEMO` returned Shopware products, including SWDEMO10001.
+  From the Shopware container, `http://app:8000` returned the same
+  page. `APP_NAME`, `APP_SECRET`, `APP_URL_INTERNAL`, and
+  `APP_URL_PUBLIC` were unset, and the app was already running.
+
+The image installs runtime dependencies only. `SHOPWARE_URL` inside
+the app container is `http://shopware`. `.env` on the host is still
+`http://localhost:8080`.
+
+## M4.2
+
+Times are Europe/Berlin on 2026-12-01. The milestone took 20 minutes,
+from 13:50 to 14:10.
+
+Built the DatasheetAgent Shopware app: a manifest template rendered on
+the host, registration and confirmation with signature checks, a signed
+product action button, an app-signed product ticket for the iframe, and
+a cookie-free session token bound to one product. The review UI opens
+inside the admin for that product and approves with the credentials from
+registration. The app container stays non-root.
+
+- 13:50 — implementation started from the approved plan.
+- 14:05 — `uv run pytest`: 114 passed, 1 live test deselected.
+  The suite does not run Dockware.
+- 14:10 — manual install. Registration and confirmation succeeded.
+  **Datenblatt prüfen** on SWDEMO10001 opened the review iframe.
+  Uploading a datasheet, accepting the fields, and approving wrote the
+  values. Shopware returned 204. The Kaffeemaschine tab shows them,
+  including Siemens, TP553G07, and 1500 W.
+
+`APP_URL` on the shopware service had no effect on Dockware. PHP-FPM
+does not read that variable, so the admin still used `http://localhost`
+from the image `.env`. The test suite did not catch it. The manual
+install did: Shopware asked to change the shop identifier. `SHOP_DOMAIN`
+is `localhost:8080` so Dockware writes the browser origin into the shop
+`.env` on startup. The app mount is writable because Dockware chowns
+`custom/apps` while it starts. Shopware's QuerySigner signs the iframe
+query after it adds its own parameters, so the iframe URL this app
+returns is unsigned.

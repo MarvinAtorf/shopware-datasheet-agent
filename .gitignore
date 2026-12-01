@@ -10,3 +10,4 @@ __pycache__/
 evals/**/*.pdf
 uploads/
 data/
+build/

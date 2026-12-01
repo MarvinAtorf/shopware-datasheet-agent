@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<manifest xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+          xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/shopware/shopware/trunk/src/Core/Framework/App/Manifest/Schema/manifest-3.0.xsd">
+    <meta>
+        <name>DatasheetAgent</name>
+        <label>Datasheet Agent</label>
+        <label lang="de-DE">Datenblatt-Agent</label>
+        <description>Review a supplier datasheet and write approved fields to the product.</description>
+        <description lang="de-DE">Datenblatt prüfen und freigegebene Felder ans Produkt schreiben.</description>
+        <author>Datasheet Agent</author>
+        <copyright>(c) Datasheet Agent</copyright>
+        <version>1.0.0</version>
+        <license>MIT</license>
+    </meta>
+    <setup>
+        <registrationUrl>__APP_URL_INTERNAL__/app/register</registrationUrl>
+        <secret>__APP_SECRET__</secret>
+    </setup>
+    <permissions>
+        <read>product</read>
+        <update>product</update>
+        <read>custom_field_set</read>
+        <create>custom_field_set</create>
+        <update>custom_field_set</update>
+        <read>custom_field</read>
+        <create>custom_field</create>
+        <update>custom_field</update>
+    </permissions>
+    <admin>
+        <action-button action="review" entity="product" view="detail" url="__APP_URL_INTERNAL__/app/action/review">
+            <label>Datenblatt prüfen</label>
+        </action-button>
+    </admin>
+</manifest>

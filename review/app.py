@@ -6,11 +6,13 @@ The approve route is the only application code that patches a product.
 import json
 import os
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
+from urllib.parse import quote
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
@@ -42,19 +44,61 @@ from review.decisions import (
 )
 from shopware.client import FieldTypeMismatch, ShopwareClient, ShopwareError
 from shopware.mapping import build_custom_field_set, mapped_fields
+from shopware_app.config import AppConfig
+from shopware_app.framing import apply_iframe_headers
+from shopware_app.routes import register_protocol
+from shopware_app.session import AuthFailure, Session, authenticate
 
 REVIEW_DIR = Path(__file__).resolve().parent
+UI_PREFIX = "/app/ui"
 _REQUIRED_ENV = (
     "ANTHROPIC_API_KEY",
     "SHOPWARE_URL",
     "SHOPWARE_ACCESS_KEY_ID",
     "SHOPWARE_SECRET_ACCESS_KEY",
+    "APP_NAME",
+    "APP_SECRET",
+    "APP_URL_INTERNAL",
+    "APP_URL_PUBLIC",
 )
 _DECISION_LABELS = {"accept": "accepted", "reject": "rejected", "edit": "edited"}
 
 
 class ReviewError(ValueError):
     """A message that is shown on the page instead of a server error."""
+
+
+@dataclass
+class _Page:
+    """The Shopware client and, in the iframe, the session for one request."""
+
+    client: ShopwareClient
+    session: Session | None = None
+    owns_client: bool = False
+
+    @property
+    def embedded(self) -> bool:
+        return self.session is not None
+
+    @property
+    def token(self) -> str | None:
+        return None if self.session is None else self.session.token
+
+    @property
+    def prefix(self) -> str:
+        return UI_PREFIX if self.session is not None else ""
+
+
+def path_for(path: str, token: str | None = None, prefix: str = "") -> str:
+    """Return a review URL. The iframe prefix and session token are omitted when absent."""
+    base = f"{prefix}{path}" if prefix else path
+    if not token:
+        return base
+    return f"{base}?token={quote(token, safe='')}"
+
+
+def _is_iframe_path(path: str) -> bool:
+    return path == "/app/iframe" or path == UI_PREFIX or path.startswith(f"{UI_PREFIX}/")
 
 
 class LLMClient(Protocol):
@@ -76,8 +120,13 @@ def create_app(
     db_path: Path,
     upload_dir: Path,
     schema_dir: Path,
+    app_config: AppConfig | None = None,
 ) -> FastAPI:
-    """Build the review app. Tests pass the Shopware and LLM clients in."""
+    """Build the review app. Tests pass the Shopware and LLM clients in.
+
+    app_config mounts the Shopware App routes. Without it, only the
+    standalone review UI is available.
+    """
     app = FastAPI()
     app.state.db_path = db_path
     app.state.upload_dir = upload_dir
@@ -86,16 +135,37 @@ def create_app(
     db_path.parent.mkdir(parents=True, exist_ok=True)
     init_db(db_path)
     templates = Jinja2Templates(directory=REVIEW_DIR / "templates")
+    templates.env.globals["path_for"] = path_for
+
+    @app.middleware("http")
+    async def iframe_headers(request: Request, call_next):
+        response = await call_next(request)
+        if _is_iframe_path(request.url.path) and "referrer-policy" not in response.headers:
+            apply_iframe_headers(response, None)
+        return response
 
     def render(
         request: Request,
         name: str,
         context: dict[str, Any],
         status_code: int = 200,
+        page: _Page | None = None,
     ):
-        return templates.TemplateResponse(request, name, context, status_code=status_code)
+        current = page or _Page(client=shopware)
+        merged = {
+            "embedded": current.embedded,
+            "token": current.token,
+            "prefix": current.prefix,
+            **context,
+        }
+        return templates.TemplateResponse(request, name, merged, status_code=status_code)
 
-    def start_page(request: Request, error: str | None = None, status_code: int = 200):
+    def start_page(
+        request: Request,
+        page: _Page,
+        error: str | None = None,
+        status_code: int = 200,
+    ):
         try:
             categories = list_categories(schema_dir)
             schema_error = None
@@ -104,11 +174,26 @@ def create_app(
             schema_error = str(exc)
         shown = error or schema_error
         code = status_code if error else (400 if schema_error else status_code)
-        return render(request, "start.html", {"categories": categories, "error": shown}, code)
+        context: dict[str, Any] = {"categories": categories, "error": shown}
+        if page.session is not None:
+            context["product_id"] = page.session.product_id
+            try:
+                product = page.client.read_product(page.session.product_id)
+            except ShopwareError as exc:
+                context["product_number"] = ""
+                context["product_name"] = ""
+                if shown is None:
+                    context["error"] = str(exc)
+                    code = 400
+            else:
+                context["product_number"] = str(product.get("productNumber") or "")
+                context["product_name"] = str(product.get("name") or "")
+        return render(request, "start.html", context, code, page)
 
     def row_response(
         request: Request,
         field: FieldDecision,
+        page: _Page,
         *,
         error: str | None = None,
         edit_value: str | None = None,
@@ -119,14 +204,273 @@ def create_app(
             "field_row.html",
             {"row": _row_view(field, error=error, edit_value=edit_value)},
             status_code,
+            page,
         )
 
-    def review_page(request: Request, run: Run):
-        return render(request, "review.html", _review_context(db_path, run))
+    def review_page(request: Request, run: Run, page: _Page):
+        return render(request, "review.html", _review_context(db_path, run), page=page)
 
-    @app.get("/")
-    def index(request: Request):
-        return start_page(request)
+    def create_run(
+        request: Request,
+        page: _Page,
+        product_id: str,
+        category: str,
+        datasheet: UploadFile | None,
+    ):
+        if page.session is not None:
+            product_id = page.session.product_id
+        else:
+            product_id = product_id.strip()
+        category = category.strip()
+        if not product_id:
+            return start_page(request, page, "Select a product.", status_code=400)
+        if not category:
+            return start_page(request, page, "Select a category.", status_code=400)
+        try:
+            schema_path, schema = resolve_schema(schema_dir, category)
+        except SchemaError as exc:
+            return start_page(request, page, str(exc), status_code=400)
+        try:
+            pdf_path = _store_pdf(datasheet, upload_dir)
+        except ReviewError as exc:
+            return start_page(request, page, str(exc), status_code=400)
+        try:
+            result = extract_datasheet(pdf_path, schema_path, llm)
+            source_text = extract_text(pdf_path)
+            assessments = assess_fields(schema, source_text, result.extraction)
+            product = page.client.read_product(product_id)
+        except (IngestError, ExtractionError, ShopwareError, SchemaError) as exc:
+            pdf_path.unlink(missing_ok=True)
+            return start_page(request, page, str(exc), status_code=400)
+        if page.session is not None:
+            resolved_id = page.session.product_id
+        else:
+            resolved_id = product.get("id")
+            if not isinstance(resolved_id, str) or not resolved_id:
+                resolved_id = product_id
+        run = insert_run(
+            db_path,
+            product_id=resolved_id,
+            product_number=str(product.get("productNumber") or ""),
+            product_name=str(product.get("name") or ""),
+            category=schema["category"],
+            model=result.usage.model,
+            input_tokens=result.usage.input_tokens,
+            output_tokens=result.usage.output_tokens,
+            duration_seconds=result.usage.duration_seconds,
+            pdf_path=str(pdf_path),
+            fields=_field_records(schema, result.extraction, assessments, product),
+        )
+        return review_page(request, run, page)
+
+    def show_run(request: Request, page: _Page, run_id: int):
+        run = _require_run(db_path, run_id)
+        return review_page(request, run, page)
+
+    def accept_field(request: Request, page: _Page, run_id: int, field_name: str):
+        run, field = _require_field(db_path, run_id, field_name)
+        locked = _locked_row(request, run, field, row_response, page)
+        if locked is not None:
+            return locked
+        message = accept_error(field.status)
+        if message is not None:
+            return row_response(request, field, page, error=message, status_code=422)
+        set_decision(
+            db_path,
+            run_id,
+            field_name,
+            "accept",
+            json.dumps(field.proposed_value, ensure_ascii=False),
+        )
+        return row_response(request, _require_field(db_path, run_id, field_name)[1], page)
+
+    def reject_field(request: Request, page: _Page, run_id: int, field_name: str):
+        run, field = _require_field(db_path, run_id, field_name)
+        locked = _locked_row(request, run, field, row_response, page)
+        if locked is not None:
+            return locked
+        set_decision(db_path, run_id, field_name, "reject", None)
+        return row_response(request, _require_field(db_path, run_id, field_name)[1], page)
+
+    def edit_field(
+        request: Request,
+        page: _Page,
+        run_id: int,
+        field_name: str,
+        value: str,
+    ):
+        run, field = _require_field(db_path, run_id, field_name)
+        locked = _locked_row(request, run, field, row_response, page)
+        if locked is not None:
+            return locked
+        try:
+            parsed = parse_edited_value(field.schema_type, value)
+        except EditError as exc:
+            return row_response(
+                request,
+                field,
+                page,
+                error=str(exc),
+                edit_value=value,
+                status_code=422,
+            )
+        set_decision(
+            db_path,
+            run_id,
+            field_name,
+            "edit",
+            json.dumps(parsed, ensure_ascii=False),
+        )
+        return row_response(request, _require_field(db_path, run_id, field_name)[1], page)
+
+    def approve(page: _Page, run_id: int) -> Response:
+        run = _require_run(db_path, run_id)
+        if page.session is not None and run.product_id != page.session.product_id:
+            return Response(status_code=401)
+        if run.approve_state == "approved":
+            return _result_redirect(run_id, page)
+        try:
+            _, schema = resolve_schema(schema_dir, run.category)
+        except SchemaError as exc:
+            record_approve(
+                db_path,
+                run_id,
+                state="failed",
+                payload_json=None,
+                status_code=None,
+                body=str(exc),
+                field_set_outcome=None,
+            )
+            return _result_redirect(run_id, page)
+        payload = build_patch(schema, list_fields(db_path, run_id))
+        payload_json = json.dumps(payload, ensure_ascii=False)
+        outcome: str | None = None
+        mismatches: tuple[FieldTypeMismatch, ...] = ()
+        try:
+            if "customFields" in payload:
+                sync = page.client.ensure_custom_field_set(build_custom_field_set(schema))
+                outcome = sync.outcome
+                mismatches = sync.mismatches
+            if payload:
+                response = page.client.patch_product(run.product_id, payload)
+                status_code: int | None = response.status_code
+                body = response.body
+            else:
+                status_code = None
+                body = ""
+        except ShopwareError as exc:
+            record_approve(
+                db_path,
+                run_id,
+                state="failed",
+                payload_json=payload_json,
+                status_code=exc.status_code,
+                body=exc.body if exc.body is not None else str(exc),
+                field_set_outcome=outcome,
+                field_type_mismatches=mismatches,
+            )
+            return _result_redirect(run_id, page)
+        record_approve(
+            db_path,
+            run_id,
+            state="approved",
+            payload_json=payload_json,
+            status_code=status_code,
+            body=body,
+            field_set_outcome=outcome,
+            field_type_mismatches=mismatches,
+        )
+        return _result_redirect(run_id, page)
+
+    def result(request: Request, page: _Page, run_id: int):
+        run = _require_run(db_path, run_id)
+        written: list[dict[str, Any]] = []
+        if run.approve_state == "approved" and run.approve_payload:
+            loaded = json.loads(run.approve_payload)
+            payload = loaded if isinstance(loaded, dict) else {}
+            try:
+                _, schema = resolve_schema(schema_dir, run.category)
+            except SchemaError:
+                schema = None
+            if schema is not None:
+                written = written_fields(schema, payload)
+        return render(request, "result.html", {"run": run, "written": written}, page=page)
+
+    def mount(prefix: str, embedded: bool) -> None:
+        tag = "embed" if embedded else "standalone"
+
+        def open_page(request: Request) -> _Page | Response:
+            if not embedded:
+                return _Page(client=shopware)
+            if app_config is None:
+                return Response(status_code=401)
+            try:
+                session = authenticate(request, app_config, db_path)
+            except AuthFailure as failure:
+                return apply_iframe_headers(Response(status_code=401), failure.shop_url)
+            client = ShopwareClient(app_config.shopware_url, session.api_key, session.secret_key)
+            return _Page(client=client, session=session, owns_client=True)
+
+        def call(request: Request, handler):
+            opened = open_page(request)
+            if isinstance(opened, Response):
+                return opened
+            try:
+                try:
+                    response: Response = handler(opened)
+                except HTTPException as exc:
+                    response = JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+            finally:
+                if opened.owns_client:
+                    opened.client.close()
+            if opened.session is None:
+                return response
+            return apply_iframe_headers(response, opened.session.shop_url)
+
+        @app.get(prefix or "/", name=f"index-{tag}")
+        def index(request: Request):
+            return call(request, lambda page: start_page(request, page))
+
+        @app.post(f"{prefix}/runs", name=f"create-run-{tag}")
+        def create_run_route(
+            request: Request,
+            product_id: str = Form(""),
+            category: str = Form(""),
+            datasheet: UploadFile | None = File(None),
+        ):
+            return call(
+                request,
+                lambda page: create_run(request, page, product_id, category, datasheet),
+            )
+
+        @app.get(f"{prefix}/runs/{{run_id}}", name=f"show-run-{tag}")
+        def show_run_route(request: Request, run_id: int):
+            return call(request, lambda page: show_run(request, page, run_id))
+
+        @app.post(f"{prefix}/runs/{{run_id}}/fields/{{field_name}}/accept", name=f"accept-{tag}")
+        def accept_route(request: Request, run_id: int, field_name: str):
+            return call(request, lambda page: accept_field(request, page, run_id, field_name))
+
+        @app.post(f"{prefix}/runs/{{run_id}}/fields/{{field_name}}/reject", name=f"reject-{tag}")
+        def reject_route(request: Request, run_id: int, field_name: str):
+            return call(request, lambda page: reject_field(request, page, run_id, field_name))
+
+        @app.post(f"{prefix}/runs/{{run_id}}/fields/{{field_name}}/edit", name=f"edit-{tag}")
+        def edit_route(
+            request: Request,
+            run_id: int,
+            field_name: str,
+            value: str = Form(""),
+        ):
+            return call(request, lambda page: edit_field(request, page, run_id, field_name, value))
+
+        @app.post(f"{prefix}/runs/{{run_id}}/approve", name=f"approve-{tag}")
+        def approve_route(request: Request, run_id: int):
+            return call(request, lambda page: approve(page, run_id))
+
+        @app.get(f"{prefix}/runs/{{run_id}}/result", name=f"result-{tag}")
+        def result_route(request: Request, run_id: int):
+            return call(request, lambda page: result(request, page, run_id))
 
     @app.get("/products")
     def products(request: Request, q: str = ""):
@@ -151,187 +495,10 @@ def create_app(
             {"products": found, "hint": None, "error": None},
         )
 
-    @app.post("/runs")
-    def create_run(
-        request: Request,
-        product_id: str = Form(""),
-        category: str = Form(""),
-        datasheet: UploadFile | None = File(None),
-    ):
-        product_id = product_id.strip()
-        category = category.strip()
-        if not product_id:
-            return start_page(request, "Select a product.", status_code=400)
-        if not category:
-            return start_page(request, "Select a category.", status_code=400)
-        try:
-            schema_path, schema = resolve_schema(schema_dir, category)
-        except SchemaError as exc:
-            return start_page(request, str(exc), status_code=400)
-        try:
-            pdf_path = _store_pdf(datasheet, upload_dir)
-        except ReviewError as exc:
-            return start_page(request, str(exc), status_code=400)
-        try:
-            result = extract_datasheet(pdf_path, schema_path, llm)
-            source_text = extract_text(pdf_path)
-            assessments = assess_fields(schema, source_text, result.extraction)
-            product = shopware.read_product(product_id)
-        except (IngestError, ExtractionError, ShopwareError, SchemaError) as exc:
-            pdf_path.unlink(missing_ok=True)
-            return start_page(request, str(exc), status_code=400)
-        resolved_id = product.get("id")
-        if not isinstance(resolved_id, str) or not resolved_id:
-            resolved_id = product_id
-        run = insert_run(
-            db_path,
-            product_id=resolved_id,
-            product_number=str(product.get("productNumber") or ""),
-            product_name=str(product.get("name") or ""),
-            category=schema["category"],
-            model=result.usage.model,
-            input_tokens=result.usage.input_tokens,
-            output_tokens=result.usage.output_tokens,
-            duration_seconds=result.usage.duration_seconds,
-            pdf_path=str(pdf_path),
-            fields=_field_records(schema, result.extraction, assessments, product),
-        )
-        return review_page(request, run)
-
-    @app.get("/runs/{run_id}")
-    def show_run(request: Request, run_id: int):
-        run = _require_run(db_path, run_id)
-        return review_page(request, run)
-
-    @app.post("/runs/{run_id}/fields/{field_name}/accept")
-    def accept_field(request: Request, run_id: int, field_name: str):
-        run, field = _require_field(db_path, run_id, field_name)
-        locked = _locked_row(request, run, field, row_response)
-        if locked is not None:
-            return locked
-        message = accept_error(field.status)
-        if message is not None:
-            return row_response(request, field, error=message, status_code=422)
-        set_decision(
-            db_path,
-            run_id,
-            field_name,
-            "accept",
-            json.dumps(field.proposed_value, ensure_ascii=False),
-        )
-        return row_response(request, _require_field(db_path, run_id, field_name)[1])
-
-    @app.post("/runs/{run_id}/fields/{field_name}/reject")
-    def reject_field(request: Request, run_id: int, field_name: str):
-        run, field = _require_field(db_path, run_id, field_name)
-        locked = _locked_row(request, run, field, row_response)
-        if locked is not None:
-            return locked
-        set_decision(db_path, run_id, field_name, "reject", None)
-        return row_response(request, _require_field(db_path, run_id, field_name)[1])
-
-    @app.post("/runs/{run_id}/fields/{field_name}/edit")
-    def edit_field(
-        request: Request,
-        run_id: int,
-        field_name: str,
-        value: str = Form(""),
-    ):
-        run, field = _require_field(db_path, run_id, field_name)
-        locked = _locked_row(request, run, field, row_response)
-        if locked is not None:
-            return locked
-        try:
-            parsed = parse_edited_value(field.schema_type, value)
-        except EditError as exc:
-            return row_response(
-                request,
-                field,
-                error=str(exc),
-                edit_value=value,
-                status_code=422,
-            )
-        set_decision(
-            db_path,
-            run_id,
-            field_name,
-            "edit",
-            json.dumps(parsed, ensure_ascii=False),
-        )
-        return row_response(request, _require_field(db_path, run_id, field_name)[1])
-
-    @app.post("/runs/{run_id}/approve")
-    def approve(run_id: int) -> RedirectResponse:
-        run = _require_run(db_path, run_id)
-        if run.approve_state == "approved":
-            return _result_redirect(run_id)
-        try:
-            _, schema = resolve_schema(schema_dir, run.category)
-        except SchemaError as exc:
-            record_approve(
-                db_path,
-                run_id,
-                state="failed",
-                payload_json=None,
-                status_code=None,
-                body=str(exc),
-                field_set_outcome=None,
-            )
-            return _result_redirect(run_id)
-        payload = build_patch(schema, list_fields(db_path, run_id))
-        payload_json = json.dumps(payload, ensure_ascii=False)
-        outcome: str | None = None
-        mismatches: tuple[FieldTypeMismatch, ...] = ()
-        try:
-            if "customFields" in payload:
-                sync = shopware.ensure_custom_field_set(build_custom_field_set(schema))
-                outcome = sync.outcome
-                mismatches = sync.mismatches
-            if payload:
-                response = shopware.patch_product(run.product_id, payload)
-                status_code: int | None = response.status_code
-                body = response.body
-            else:
-                status_code = None
-                body = ""
-        except ShopwareError as exc:
-            record_approve(
-                db_path,
-                run_id,
-                state="failed",
-                payload_json=payload_json,
-                status_code=exc.status_code,
-                body=exc.body if exc.body is not None else str(exc),
-                field_set_outcome=outcome,
-                field_type_mismatches=mismatches,
-            )
-            return _result_redirect(run_id)
-        record_approve(
-            db_path,
-            run_id,
-            state="approved",
-            payload_json=payload_json,
-            status_code=status_code,
-            body=body,
-            field_set_outcome=outcome,
-            field_type_mismatches=mismatches,
-        )
-        return _result_redirect(run_id)
-
-    @app.get("/runs/{run_id}/result")
-    def result(request: Request, run_id: int):
-        run = _require_run(db_path, run_id)
-        written: list[dict[str, Any]] = []
-        if run.approve_state == "approved" and run.approve_payload:
-            loaded = json.loads(run.approve_payload)
-            payload = loaded if isinstance(loaded, dict) else {}
-            try:
-                _, schema = resolve_schema(schema_dir, run.category)
-            except SchemaError:
-                schema = None
-            if schema is not None:
-                written = written_fields(schema, payload)
-        return render(request, "result.html", {"run": run, "written": written})
+    mount("", False)
+    if app_config is not None:
+        register_protocol(app, app_config, db_path)
+        mount(UI_PREFIX, True)
 
     app.mount("/static", StaticFiles(directory=REVIEW_DIR / "static"), name="static")
     return app
@@ -340,16 +507,18 @@ def create_app(
 def create_app_from_env() -> FastAPI:
     """Build the app from the environment.
 
-    Reads ANTHROPIC_API_KEY, SHOPWARE_URL, SHOPWARE_ACCESS_KEY_ID, and
-    SHOPWARE_SECRET_ACCESS_KEY. Does not read SHOPWARE_DEMO_PRODUCT_NUMBER.
+    Reads ANTHROPIC_API_KEY, SHOPWARE_URL, SHOPWARE_ACCESS_KEY_ID,
+    SHOPWARE_SECRET_ACCESS_KEY, APP_NAME, APP_SECRET, APP_URL_INTERNAL,
+    and APP_URL_PUBLIC. Does not read SHOPWARE_DEMO_PRODUCT_NUMBER.
     """
     missing = [name for name in _REQUIRED_ENV if not os.environ.get(name, "").strip()]
     if missing:
         raise RuntimeError("Missing environment variables: " + ", ".join(missing))
     root = Path(__file__).resolve().parents[1]
+    shopware_url = os.environ["SHOPWARE_URL"].strip()
     return create_app(
         shopware=ShopwareClient(
-            os.environ["SHOPWARE_URL"].strip(),
+            shopware_url,
             os.environ["SHOPWARE_ACCESS_KEY_ID"].strip(),
             os.environ["SHOPWARE_SECRET_ACCESS_KEY"].strip(),
         ),
@@ -357,6 +526,13 @@ def create_app_from_env() -> FastAPI:
         db_path=root / "data" / "review.sqlite",
         upload_dir=root / "uploads",
         schema_dir=root / "schemas",
+        app_config=AppConfig(
+            app_name=os.environ["APP_NAME"].strip(),
+            app_secret=os.environ["APP_SECRET"].strip(),
+            url_internal=os.environ["APP_URL_INTERNAL"].strip().rstrip("/"),
+            url_public=os.environ["APP_URL_PUBLIC"].strip().rstrip("/"),
+            shopware_url=shopware_url.rstrip("/"),
+        ),
     )
 
 
@@ -505,16 +681,20 @@ def _require_field(db_path: Path, run_id: int, field_name: str) -> tuple[Run, Fi
     return run, field
 
 
-def _locked_row(request: Request, run: Run, field: FieldDecision, row_response: Any):
+def _locked_row(request: Request, run: Run, field: FieldDecision, row_response: Any, page: _Page):
     if run.approve_state != "approved":
         return None
     return row_response(
         request,
         field,
+        page,
         error="This run is already approved.",
         status_code=422,
     )
 
 
-def _result_redirect(run_id: int) -> RedirectResponse:
-    return RedirectResponse(url=f"/runs/{run_id}/result", status_code=303)
+def _result_redirect(run_id: int, page: _Page) -> RedirectResponse:
+    return RedirectResponse(
+        url=path_for(f"/runs/{run_id}/result", page.token, page.prefix),
+        status_code=303,
+    )

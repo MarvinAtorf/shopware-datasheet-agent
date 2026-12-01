@@ -4,7 +4,8 @@ Clickable prototype that turns supplier datasheet PDFs into reviewed product
 data in a local Shopware 6 shop. Milestone M1 is the Shopware container and
 Admin API client. Milestone M2 extracts structured fields from a datasheet PDF.
 Milestone M3 checks each field's evidence and converts units. Milestone M4 is
-the review UI.
+the review UI. Milestone M4.1 runs that UI in Docker next to Shopware.
+Milestone M4.2 is the Shopware App inside the admin.
 
 ## Requirements
 
@@ -22,11 +23,16 @@ uv sync
 ## Shopware (M1)
 
 Pinned image: `dockware/shopware:6.7.16.2` (`linux/arm64`). Shopware is on
-host port 8080 so FastAPI can later use 8000.
+host port 8080 so the review app can use 8000.
+
+Shopware alone:
 
 ```bash
-docker compose up -d
+docker compose up -d shopware
 ```
+
+The Compose file also defines the review app. Starting both is described
+in [Run with Docker](#run-with-docker).
 
 Wait until the storefront answers at http://localhost:8080, then open
 http://localhost:8080/admin.
@@ -162,5 +168,94 @@ runs. Review the rows, then click Approve once. The result page lists the
 values written and the Shopware status. Uploaded PDFs are stored in
 `uploads/`, and the run log in `data/review.sqlite`. Both directories are
 git-ignored. A missing `ANTHROPIC_API_KEY`, `SHOPWARE_URL`,
-`SHOPWARE_ACCESS_KEY_ID`, or `SHOPWARE_SECRET_ACCESS_KEY` stops startup
+`SHOPWARE_ACCESS_KEY_ID`, `SHOPWARE_SECRET_ACCESS_KEY`, `APP_NAME`,
+`APP_SECRET`, `APP_URL_INTERNAL`, or `APP_URL_PUBLIC` stops startup
 and names the missing variables.
+
+## Run with Docker
+
+The review app is the Compose service `app`, built for `linux/arm64`,
+next to Shopware. The browser uses http://localhost:8000. Inside the
+Compose network Shopware reaches the app at `http://app:8000`.
+
+Stop anything already listening on port 8000, then:
+
+```bash
+docker compose up -d --build
+```
+
+The uv command in Verify M4 stays the way to run the same app on the
+host. `.env` keeps `SHOPWARE_URL=http://localhost:8080` for that.
+The `app` service overrides it to `http://shopware`, because the
+Shopware service listens on port 80 inside the network.
+
+`data/` and `uploads/` are bind-mounted. Category schemas are copied
+into the image. The container runs as uid 1000. On macOS, if it cannot
+write `data/` or `uploads/`, set `APP_UID=501` in `.env` or the shell
+and build again:
+
+```bash
+APP_UID=501 docker compose up -d --build
+```
+
+From the Shopware container:
+
+```bash
+docker compose exec -T shopware curl -fsS http://app:8000/
+```
+
+## Shopware App
+
+`APP_NAME` stays `DatasheetAgent`. It is part of the registration proof
+and matches the manifest name.
+
+Generate `APP_SECRET` and put it in `.env`. The value has to be hex:
+
+```bash
+openssl rand -hex 32
+```
+
+Render the manifest. The rendered file contains the secret and is
+git-ignored:
+
+```bash
+uv run python scripts/render_manifest.py
+```
+
+Dockware's PHP-FPM does not read the container `APP_URL`. The shopware
+service sets `SHOP_DOMAIN=localhost:8080`, and Dockware writes
+`http://localhost:8080` into the shop `.env`. That origin is what
+Shopware sends at registration and what the app uses for
+`frame-ancestors`. Restart Shopware so it picks that up before the app
+is installed:
+
+```bash
+docker compose up -d shopware
+```
+
+Install only after http://localhost:8000 answers. Shopware's handshake
+timeout is 5 seconds.
+
+```bash
+docker compose exec shopware bin/console app:refresh
+docker compose exec shopware bin/console app:install --activate DatasheetAgent
+docker compose exec shopware bin/console app:activate DatasheetAgent
+docker compose exec shopware bin/console cache:clear
+```
+
+The installer lists the manifest permissions and asks before it grants them. `--force` grants those permissions without the prompt. `app:activate` turns the action button on when the app is already installed.
+
+If `APP_URL` changes after the app is installed:
+
+```bash
+docker compose exec shopware bin/console app:url-change:resolve
+```
+
+The registered shop URL is the browser origin. The app uses it to
+identify the shop and to set `frame-ancestors`. Admin API calls from
+the app container use `SHOPWARE_URL` (`http://shopware`), with the API
+key and secret from the registration. The standalone UI at
+http://localhost:8000 still uses the integration in `.env`.
+
+In the admin, open a product and click **Datenblatt prüfen**. The review
+UI opens for that product. There is no product search in the modal.
