@@ -11,7 +11,7 @@ from typing import Any, Literal
 from evals.gold import GoldDocument
 from evals.pareto import ParetoPoint
 from evals.records import StoredRun
-from extraction.evidence import normalize_for_evidence, quote_in_source
+from extraction.evidence import normalize_for_evidence, number_in_source, quote_in_source
 
 _APOSTROPHES = str.maketrans({"\u2019": "'", "\u2018": "'"})
 _WHITESPACE = re.compile(r"\s+")
@@ -38,12 +38,19 @@ class Hallucination:
     value: Any
 
 
+@dataclass(frozen=True)
+class EvidenceIssues:
+    unsupported: list[Hallucination]
+    hallucinations: list[Hallucination]
+
+
 @dataclass
 class ArmStats:
     arm: str
     parse_rate: float | None
     accuracy: float | None
     hallucination_rate: float | None
+    unsupported_evidence_rate: float | None
     cost_p50: float | None
     cost_p95: float | None
     latency_p50: float | None
@@ -141,19 +148,21 @@ def summarize(
     """Gate metrics for each arm, in the given arm order."""
     by_document = {document.document: document for document in documents}
     names = field_names(schema)
-    found = hallucinations(arm_names, documents, records, schema, sources)
+    issues = evidence_issues(arm_names, documents, records, schema, sources)
     stats: list[ArmStats] = []
     for arm in arm_names:
         arm_records = [record for record in records if record.arm == arm]
         judged = _judgements(schema, by_document, arm_records)
         slots = _hallucination_slots(arm, by_document, arm_records, names)
-        hits = sum(1 for item in found if item.arm == arm)
+        hits = sum(1 for item in issues.hallucinations if item.arm == arm)
+        unsupported = sum(1 for item in issues.unsupported if item.arm == arm)
         stats.append(
             ArmStats(
                 arm=arm,
                 parse_rate=_parse_rate(arm_records),
                 accuracy=_ratio([item.correct for item in judged]),
                 hallucination_rate=None if slots == 0 else hits / slots,
+                unsupported_evidence_rate=None if slots == 0 else unsupported / slots,
                 cost_p50=_percentile(
                     [record.cost_usd for record in arm_records if record.ok and record.cost_usd is not None],
                     50,
@@ -185,19 +194,22 @@ def summarize(
     return stats
 
 
-def hallucinations(
+def evidence_issues(
     arm_names: list[str],
     documents: list[GoldDocument],
     records: list[StoredRun],
     schema: dict[str, Any],
     sources: dict[str, str],
-) -> list[Hallucination]:
-    """Non-null values whose evidence is empty or absent from the source.
+) -> EvidenceIssues:
+    """Unsupported quotes, and the subset whose value is not confirmed.
 
     Every field except description is eligible, including uncertain fields.
-    API and model failures contribute nothing.
+    API and model failures contribute nothing. A scored field is confirmed
+    when it matches gold. An uncertain field is confirmed when its value
+    occurs in the source.
     """
     by_document = {document.document: document for document in documents}
+    fields = {field["name"]: field for field in schema["fields"]}
     names = field_names(schema)
     order = {name: index for index, name in enumerate(arm_names)}
     field_order = {name: index for index, name in enumerate(names)}
@@ -205,9 +217,11 @@ def hallucinations(
         document: normalize_for_evidence(sources.get(document, ""))
         for document in by_document
     }
-    found: list[Hallucination] = []
+    unsupported: list[Hallucination] = []
+    hallucinated: list[Hallucination] = []
     for record in records:
-        if not record.ok or record.document not in by_document:
+        gold = by_document.get(record.document)
+        if gold is None or not record.ok:
             continue
         values = record.values or {}
         source = normalized[record.document]
@@ -217,24 +231,25 @@ def hallucinations(
                 continue
             if quote_in_source(_evidence_text(record, name), source):
                 continue
-            found.append(
-                Hallucination(
-                    arm=record.arm,
-                    document=record.document,
-                    run=record.run,
-                    field=name,
-                    value=value,
-                )
+            item = Hallucination(
+                arm=record.arm,
+                document=record.document,
+                run=record.run,
+                field=name,
+                value=value,
             )
-    found.sort(
-        key=lambda item: (
-            order.get(item.arm, len(order)),
-            item.document,
-            item.run,
-            field_order.get(item.field, len(field_order)),
-        )
+            unsupported.append(item)
+            if not _value_confirmed(fields[name], gold, name, value, source):
+                hallucinated.append(item)
+    key = lambda item: (
+        order.get(item.arm, len(order)),
+        item.document,
+        item.run,
+        field_order.get(item.field, len(field_order)),
     )
-    return found
+    unsupported.sort(key=key)
+    hallucinated.sort(key=key)
+    return EvidenceIssues(unsupported=unsupported, hallucinations=hallucinated)
 
 
 def run_points_for(
@@ -301,6 +316,37 @@ def _hallucination_slots(
         for record in records
         if record.arm == arm and record.ok and record.document in by_document
     )
+
+
+def _value_confirmed(
+    field: dict[str, Any],
+    gold: GoldDocument,
+    name: str,
+    value: Any,
+    normalized_source: str,
+) -> bool:
+    if name not in gold.uncertain_fields:
+        return values_match(field["type"], value, gold.fields[name].value)
+    return _value_in_source(field, value, normalized_source)
+
+
+def _value_in_source(field: dict[str, Any], value: Any, normalized_source: str) -> bool:
+    schema_type = field["type"]
+    if schema_type == "str":
+        if not isinstance(value, str):
+            return False
+        text = normalize_for_evidence(value)
+        return bool(text) and text in normalized_source
+    if schema_type == "bool":
+        if not isinstance(value, bool):
+            return False
+        word = "true" if value else "false"
+        return word in normalized_source
+    if schema_type in {"int", "float"}:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return False
+        return number_in_source(value, schema_type, field.get("unit"), normalized_source)
+    return False
 
 
 def _evidence_text(record: StoredRun, name: str) -> str:

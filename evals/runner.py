@@ -18,7 +18,7 @@ from evals.gold import GoldDocument, GoldError, load_fewshot, load_gold
 from evals.pricing import PriceList, PricingError, call_cost, prepare_prices
 from evals.records import StoredRun
 from evals.report import image_link, render_report, write_plots, write_review
-from evals.score import field_names, hallucinations, judgements_for, run_points_for, summarize
+from evals.score import evidence_issues, field_names, judgements_for, run_points_for, summarize
 from extraction.anthropic import AnthropicClient, ExtractionError
 from extraction.result import ExtractionResult, ExtractionUsage
 from ingest.pdf import IngestError, extract_text
@@ -57,13 +57,17 @@ def run_evaluation(
     dry_run: bool,
     runs: int = 3,
     client_factory: Callable[[str], Any] | None = None,
+    rescore: bool = False,
 ) -> Path:
     """Score the category and return the report path.
 
     A dry run writes only under evals/results/<run-id>/.
+    Rescore rebuilds the report from results already stored for run_id.
     """
     if runs < 1:
         raise EvalError("--runs must be at least 1.")
+    if rescore and dry_run:
+        raise EvalError("--rescore cannot be combined with --dry-run.")
     _check_run_id(run_id)
     root = root.resolve()
     try:
@@ -88,8 +92,17 @@ def run_evaluation(
     )
     scored = [document for document in gold if document.reviewed or include_unreviewed]
     unreviewed = [document for document in gold if not document.reviewed]
-    stored = _load_results(layout.run_dir / "results.jsonl")
+    results_path = layout.run_dir / "results.jsonl"
+    if rescore and not results_path.is_file():
+        raise EvalError(f"No results to rescore in {layout.run_dir}.")
+    stored = _load_results(results_path)
     pending = _pending(scored, stored, runs)
+    if rescore and pending:
+        arm, document, run = pending[0]
+        raise EvalError(
+            f"Results for {run_id} are incomplete: "
+            f"missing {arm.name} {document.document} run {run}."
+        )
     if pending:
         if dry_run:
             _fill_dry_run(
@@ -138,11 +151,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--include-unreviewed", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--run-id", default=None)
+    parser.add_argument("--rescore", default=None, metavar="RUN_ID")
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--root", type=Path, default=None)
     args = parser.parse_args(argv)
     root = args.root or Path(__file__).resolve().parents[1]
-    run_id = args.run_id or datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    if args.rescore and args.run_id and args.run_id != args.rescore:
+        print("--rescore and --run-id name different runs.", file=sys.stderr)
+        return 1
+    run_id = args.rescore or args.run_id or datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     try:
         report = run_evaluation(
             root=root,
@@ -151,6 +168,7 @@ def main(argv: list[str] | None = None) -> int:
             include_unreviewed=args.include_unreviewed,
             dry_run=args.dry_run,
             runs=args.runs,
+            rescore=args.rescore is not None,
         )
     except (EvalError, GoldError, PricingError) as exc:
         print(str(exc), file=sys.stderr)
@@ -393,7 +411,7 @@ def _write_outputs(
 ) -> None:
     names = [arm.name for arm in ARMS]
     stats = summarize(names, scored, records, schema, sources)
-    found = hallucinations(names, scored, records, schema, sources)
+    issues = evidence_issues(names, scored, records, schema, sources)
     points = run_points_for(scored, records, schema)
     write_plots(
         layout.pareto_png,
@@ -432,7 +450,8 @@ def _write_outputs(
         prices=prices,
         arm_models={arm.name: arm.model for arm in ARMS},
         api_failures=failures,
-        hallucinations=found,
+        hallucinations=issues.hallucinations,
+        unsupported=issues.unsupported,
         pareto_image=image_link(layout.report_md, layout.pareto_png),
         runs_image=image_link(layout.report_md, layout.runs_png),
     )

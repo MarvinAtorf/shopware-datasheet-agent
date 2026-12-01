@@ -23,8 +23,8 @@ from evals.pareto import ParetoPoint, pareto_front
 from evals.pricing import PricingError, call_cost, load_prices, select_tier
 from evals.records import StoredRun
 from evals.report import render_report, write_plots, write_review
-from evals.runner import _winner, run_evaluation
-from evals.score import ArmStats, hallucinations, judgements_for, summarize, values_match
+from evals.runner import EvalError, _winner, main, run_evaluation
+from evals.score import ArmStats, evidence_issues, judgements_for, summarize, values_match
 from extraction.anthropic import API_URL, AnthropicClient, ExtractionError
 from extraction.prompt import build_prompt
 from extraction.result import ExtractionResult, ExtractionUsage
@@ -279,6 +279,7 @@ def test_gate_report_counts_model_failures_and_lists_api_failures(tmp_path: Path
         arm_models={"sonnet": "claude-sonnet-5-5", "haiku": "claude-haiku-5-5"},
         api_failures=[records[3]],
         hallucinations=[],
+        unsupported=[],
         pareto_image=None,
         runs_image=None,
     )
@@ -347,15 +348,20 @@ def test_hallucination_rate_includes_uncertain_fields_and_skips_description(
         error="no tool call",
     )
     records = [supported, leaked, failed]
-    found = hallucinations(["sonnet"], [gold], records, SCHEMA, {gold.document: source})
+    issues = evidence_issues(["sonnet"], [gold], records, SCHEMA, {gold.document: source})
 
-    assert [(item.run, item.field, item.value) for item in found] == [
+    assert [(item.run, item.field, item.value) for item in issues.hallucinations] == [
+        (2, "manufacturer", "Siemens"),
+    ]
+    assert [(item.run, item.field, item.value) for item in issues.unsupported] == [
         (2, "manufacturer", "Siemens"),
         (2, "model_name", "W1"),
     ]
     stats = summarize(["sonnet", "haiku"], [gold], records, SCHEMA, {gold.document: source})
-    assert stats[0].hallucination_rate == pytest.approx(2 / 6)
+    assert stats[0].hallucination_rate == pytest.approx(1 / 6)
+    assert stats[0].unsupported_evidence_rate == pytest.approx(2 / 6)
     assert stats[1].hallucination_rate is None
+    assert stats[1].unsupported_evidence_rate is None
     text = render_report(
         stats=stats,
         field_names=["weight_grams", "manufacturer", "model_name"],
@@ -367,14 +373,146 @@ def test_hallucination_rate_includes_uncertain_fields_and_skips_description(
         prices=load_prices(_write_prices(tmp_path / "pricing.yaml")),
         arm_models={"sonnet": "claude-sonnet-5-5", "haiku": "claude-haiku-5-5"},
         api_failures=[],
-        hallucinations=found,
+        hallucinations=issues.hallucinations,
+        unsupported=issues.unsupported,
         pareto_image=None,
         runs_image=None,
     )
     assert "hallucination rate" in text
-    assert _field_row(text, "sonnet")[3] == "0.333"
-    assert '| sonnet | widget.pdf | 2 | manufacturer | "Siemens" |' in text
+    assert "unsupported evidence" in text
+    assert _field_row(text, "sonnet")[3] == "0.167"
+    assert _field_row(text, "sonnet")[4] == "0.333"
+    hallucinations_only = text.split("## Hallucinations", 1)[1].split("## Unsupported evidence", 1)[0]
+    assert "Siemens" in hallucinations_only
+    assert "model_name" not in hallucinations_only
+    assert '| sonnet | widget.pdf | 2 | model_name | "W1" |' in text
     assert "| description |" not in text
+
+
+def test_uncertain_number_in_the_source_is_not_a_hallucination() -> None:
+    gold = _gold(uncertain={"weight_grams": "unlabelled"})
+    record = _stored(
+        "sonnet",
+        gold.document,
+        1,
+        ok=True,
+        values={"weight_grams": 100, "manufacturer": None, "model_name": None},
+        evidence={"weight_grams": "", "manufacturer": "", "model_name": ""},
+    )
+    invented = _stored(
+        "sonnet",
+        gold.document,
+        2,
+        ok=True,
+        values={"weight_grams": 250, "manufacturer": None, "model_name": None},
+        evidence={"weight_grams": "", "manufacturer": "", "model_name": ""},
+    )
+    source = {gold.document: "Weight: 100 g."}
+
+    confirmed = evidence_issues(["sonnet"], [gold], [record], SCHEMA, source)
+    missing = evidence_issues(["sonnet"], [gold], [invented], SCHEMA, source)
+
+    assert confirmed.hallucinations == []
+    assert [item.field for item in confirmed.unsupported] == ["weight_grams"]
+    assert [(item.run, item.field, item.value) for item in missing.hallucinations] == [
+        (2, "weight_grams", 250),
+    ]
+
+
+def test_rescore_rebuilds_the_report_without_calling_a_model(tmp_path: Path) -> None:
+    pytest.importorskip("matplotlib")
+    root = _build_tree(tmp_path, reviewed=True)
+    run_evaluation(
+        root=root,
+        category="widget",
+        run_id="kept",
+        include_unreviewed=True,
+        dry_run=True,
+        client_factory=_forbid_client,
+    )
+    jsonl = root / "evals" / "results" / "kept" / "results.jsonl"
+    before = jsonl.read_bytes()
+
+    report = run_evaluation(
+        root=root,
+        category="widget",
+        run_id="kept",
+        include_unreviewed=True,
+        dry_run=False,
+        rescore=True,
+        client_factory=_forbid_client,
+    )
+
+    assert jsonl.read_bytes() == before
+    assert report == root / "evals" / "report.md"
+    text = report.read_text(encoding="utf-8")
+    assert "hallucination rate" in text
+    assert "unsupported evidence" in text
+
+
+def test_rescore_rejects_a_missing_or_incomplete_run(tmp_path: Path) -> None:
+    pytest.importorskip("matplotlib")
+    root = _build_tree(tmp_path, reviewed=True)
+    with pytest.raises(EvalError, match="No results"):
+        run_evaluation(
+            root=root,
+            category="widget",
+            run_id="missing",
+            include_unreviewed=True,
+            dry_run=False,
+            rescore=True,
+            client_factory=_forbid_client,
+        )
+
+    run_evaluation(
+        root=root,
+        category="widget",
+        run_id="partial",
+        include_unreviewed=True,
+        dry_run=True,
+        runs=1,
+        client_factory=_forbid_client,
+    )
+    with pytest.raises(EvalError, match="incomplete"):
+        run_evaluation(
+            root=root,
+            category="widget",
+            run_id="partial",
+            include_unreviewed=True,
+            dry_run=False,
+            rescore=True,
+            runs=3,
+            client_factory=_forbid_client,
+        )
+
+
+def test_rescore_rejects_a_dry_run_and_a_different_run_id(tmp_path: Path) -> None:
+    root = _build_tree(tmp_path)
+    with pytest.raises(EvalError, match="dry-run"):
+        run_evaluation(
+            root=root,
+            category="widget",
+            run_id="kept",
+            include_unreviewed=True,
+            dry_run=True,
+            rescore=True,
+        )
+
+    assert (
+        main(
+            [
+                "--root",
+                str(tmp_path),
+                "--category",
+                "widget",
+                "--rescore",
+                "kept",
+                "--run-id",
+                "other",
+            ]
+        )
+        == 1
+    )
 
 
 def test_report_states_cost_as_a_ratio_and_accuracy_as_a_difference(tmp_path: Path) -> None:
@@ -399,6 +537,7 @@ def test_report_states_cost_as_a_ratio_and_accuracy_as_a_difference(tmp_path: Pa
         },
         api_failures=[],
         hallucinations=[],
+        unsupported=[],
         pareto_image=None,
         runs_image=None,
     )
@@ -753,6 +892,7 @@ def _stats(arm: str, accuracy: float, cost: float) -> ArmStats:
         parse_rate=1,
         accuracy=accuracy,
         hallucination_rate=None,
+        unsupported_evidence_rate=None,
         cost_p50=cost,
         cost_p95=cost,
         latency_p50=1,

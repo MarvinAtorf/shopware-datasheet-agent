@@ -38,6 +38,7 @@ def render_report(
     arm_models: dict[str, str],
     api_failures: list[StoredRun],
     hallucinations: list[Hallucination],
+    unsupported: list[Hallucination],
     pareto_image: str | None,
     runs_image: str | None,
 ) -> str:
@@ -68,7 +69,9 @@ def render_report(
     )
     lines.append(_field_table(stats, field_names))
     lines.extend(["", "## Hallucinations", ""])
-    lines.extend(_hallucination_lines(hallucinations))
+    lines.extend(_value_lines(hallucinations))
+    lines.extend(["", "## Unsupported evidence", ""])
+    lines.extend(_value_lines(unsupported))
     lines.extend(["", "## Pareto", "", _pareto_table(stats, prices.currency)])
     if pareto_image is not None:
         lines.extend(["", f"![Pareto]({pareto_image})"])
@@ -205,10 +208,11 @@ def _gate_table(stats: list[ArmStats], currency: str) -> str:
     baseline = next((stat for stat in stats if stat.arm == "sonnet"), None)
     header = (
         "| arm | parse rate | field accuracy | hallucination rate | "
+        "unsupported evidence | "
         f"cost p50 ({currency}) | cost p95 ({currency}) | stability | "
         "accuracy vs sonnet | cost p50 vs sonnet |"
     )
-    rule = "| --- | --- | --- | --- | --- | --- | --- | --- | --- |"
+    rule = "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"
     rows = [header, rule]
     for stat in stats:
         rows.append(
@@ -219,6 +223,7 @@ def _gate_table(stats: list[ArmStats], currency: str) -> str:
                     _fmt_ratio(stat.parse_rate),
                     _fmt_ratio(stat.accuracy),
                     _fmt_ratio(stat.hallucination_rate),
+                    _fmt_ratio(stat.unsupported_evidence_rate),
                     _fmt_number(stat.cost_p50),
                     _fmt_number(stat.cost_p95),
                     _fmt_ratio(stat.stability),
@@ -248,7 +253,7 @@ def _field_table(stats: list[ArmStats], names: list[str]) -> str:
     return "\n".join(rows)
 
 
-def _hallucination_lines(found: list[Hallucination]) -> list[str]:
+def _value_lines(found: list[Hallucination]) -> list[str]:
     if not found:
         return ["None."]
     rows = [

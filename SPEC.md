@@ -210,12 +210,16 @@ Modules:
   - exact match for strings/bools (normalized)
   - numeric match within ±2 % tolerance
   - null correctness (field truly absent → must be null)
-  - hallucination rate: a non-null value on any field except
-    `description` whose evidence is empty or not found in the source
-    after evidence normalisation. Uncertain fields are included. The
-    rate is that count divided by every non-description field on
-    successful runs. API and model failures are excluded. The report
-    lists each hallucinated value (arm, document, run, field, value).
+  - unsupported evidence rate: a non-null value on any field except
+    `description` whose evidence is empty or not supported. Uncertain
+    fields are included. The rate is that count divided by every
+    non-description field on successful runs.
+  - hallucination rate: an unsupported value that is not confirmed.
+    A scored field is confirmed when it matches gold. An uncertain
+    field is confirmed when the value occurs in the source: a string
+    after evidence normalisation, a number within ±2 %, or the word
+    `true` or `false`. API and model failures are excluded from both
+    rates. The report lists hallucinations, then every unsupported value.
 - Gate 3 – Cost: cost per document at p50 AND p95 vs. baseline,
   in USD. Thinking tokens are billed as output tokens
   (`output_tokens` already includes them; `thinking_tokens` is
@@ -237,10 +241,15 @@ Modules:
 - A live run writes `evals/report.md`, `evals/report/pareto.png`,
   `evals/report/runs.png`, and `evals/<category>/review.csv`.
   The report contains: gate results per arm, including hallucination
-  rate, a per-field accuracy table (rows are fields, columns are
-  arms), a list of hallucinated values, a Pareto table (quality vs.
+  rate and unsupported evidence rate, a per-field accuracy table
+  (rows are fields, columns are arms), a list of hallucinated values,
+  a list of every unsupported value, a Pareto table (quality vs.
   cost, latency p50/p95), and the price source per arm (tier rates,
   retrieved date, source URL, currency).
+- `--rescore <run-id>` rebuilds the report, both plots, and the
+  review file from `evals/results/<run-id>/` without calling a model.
+  It fails when that directory has no results, when the matrix is
+  incomplete, or when it is combined with `--dry-run`.
   - `pareto.png`: one point per arm, x = cost per document p50 in
     USD on a log scale with an error bar to p95, y = field
     accuracy vs. gold, Pareto front drawn, points labelled with
