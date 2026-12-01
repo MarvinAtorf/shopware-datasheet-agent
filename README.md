@@ -272,6 +272,11 @@ The drafting model and the evaluated arms are from the same model family.
 That is a bias risk. The mitigation is the human review against the PDF
 and the evidence quote stored on every field.
 
+The few-shot example is a De'Longhi ESAM 3000.B. Gold document
+`delonghi_ecam29x` is the same brand. The haiku-fewshot arm sees
+"De'Longhi" in its example. The impact is small because the brand is
+also printed in the ECAM manual. The example is not replaced.
+
 The report names a winner only when every gold file is reviewed.
 
 ## Verify M5

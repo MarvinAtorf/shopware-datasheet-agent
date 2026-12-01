@@ -17,7 +17,7 @@ COMMON_FIELDS = (
     {
         "name": "manufacturer",
         "type": "str",
-        "description": "Brand name as printed (e.g. JURA, Siemens), not the legal company name",
+        "description": "Brand name as printed (e.g. Miele, Krups), not the legal company name",
     },
     {
         "name": "model_name",

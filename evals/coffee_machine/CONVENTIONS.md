@@ -67,6 +67,12 @@ If a case is not covered, add a rule here first, then label.
   `document covers several models; target variant is not stated in the document`.
 - `description`: generated text. Not scored against gold.
 
+## Known limitation
+The few-shot example is a De'Longhi ESAM 3000.B. Gold document
+delonghi_ecam29x is the same brand. The haiku-fewshot arm sees
+"De'Longhi" in its example. The impact is small because the brand is
+also printed in the ECAM manual. The example is not replaced.
+
 ## Comparison rules for scoring
 - Strings: compared after NFKC, apostrophe normalisation (`’` and
   `‘` to `'`), whitespace collapse and casefold.
@@ -95,8 +101,14 @@ Record every new rule with date and the document that triggered it.
 - 2026-12-01 – Brand, not the legal company name: first live run,
   jura_e8 and jura_a9. Every arm returned "JURA Elektroapparate AG"
   because the prompt said only "Manufacturer". The extraction field
-  description now asks for the brand as printed (e.g. JURA, Siemens),
-  not the legal company name.
+  description now asks for the brand as printed, not the legal
+  company name. The examples in that description are Miele and Krups,
+  which are not gold answers.
+- 2026-12-01 – Few-shot brand overlap, kept: the example
+  delonghi_esam3000b is De'Longhi ESAM 3000.B, and gold document
+  delonghi_ecam29x is the same brand. The example is not replaced.
+  The haiku-fewshot arm sees "De'Longhi"; the ECAM manual also
+  prints the brand, so the impact is small.
 - 2026-12-01 – Several models in one document: first live run,
   jura_e8 ("E8/E80/E800") and jura_a9 ("A9/A900"). The target variant
   is only in sources.md, so `model_name` is uncertain with reason

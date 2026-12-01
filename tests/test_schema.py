@@ -1,5 +1,8 @@
 """Tests for category schema loading."""
 
+import json
+import re
+import unicodedata
 from pathlib import Path
 
 import pytest
@@ -36,7 +39,7 @@ fields:
     manufacturer = schema["fields"][-3]
     assert manufacturer["name"] == "manufacturer"
     assert manufacturer["description"] == (
-        "Brand name as printed (e.g. JURA, Siemens), not the legal company name"
+        "Brand name as printed (e.g. Miele, Krups), not the legal company name"
     )
     model_name = schema["fields"][-2]
     assert model_name["name"] == "model_name"
@@ -115,3 +118,45 @@ fields:
     )
     with pytest.raises(SchemaError, match="duplicated"):
         load_category_schema(path)
+
+
+def test_field_descriptions_do_not_repeat_gold_manufacturer_or_model() -> None:
+    forbidden = _gold_identity_values()
+    assert forbidden
+    leaks: list[str] = []
+    for path in sorted((REPO_ROOT / "schemas").glob("*.yaml")):
+        schema = load_category_schema(path)
+        for field in schema["fields"]:
+            description = field.get("description") or ""
+            for value in sorted(forbidden):
+                if _contains_whole_term(description, value):
+                    leaks.append(f"{path.name} field {field['name']} contains {value!r}")
+    assert leaks == []
+
+
+def test_gold_value_leak_match_is_a_whole_word() -> None:
+    unrelated = "ranges E80, A90 and X900"
+    assert not _contains_whole_term(unrelated, "E8")
+    assert not _contains_whole_term(unrelated, "A9")
+    assert not _contains_whole_term(unrelated, "X90")
+    assert _contains_whole_term("models E8/E80", "E8")
+    assert _contains_whole_term("Brand De'Longhi here", "De'Longhi")
+    assert not _contains_whole_term("De'Longhix", "De'Longhi")
+
+
+def _gold_identity_values() -> set[str]:
+    values: set[str] = set()
+    for path in sorted((REPO_ROOT / "evals").glob("*/gold/*.json")):
+        fields = json.loads(path.read_text(encoding="utf-8"))["fields"]
+        for name in ("manufacturer", "model_name"):
+            value = fields[name]["value"]
+            if isinstance(value, str) and value.strip():
+                values.add(value)
+    return values
+
+
+def _contains_whole_term(text: str, value: str) -> bool:
+    """True when value is a whole word after NFKC and casefold."""
+    haystack = unicodedata.normalize("NFKC", text).casefold()
+    needle = unicodedata.normalize("NFKC", value).casefold()
+    return re.search(rf"(?<!\w){re.escape(needle)}(?!\w)", haystack) is not None
