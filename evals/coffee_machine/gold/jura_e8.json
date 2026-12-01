@@ -46,7 +46,9 @@
       "evidence": "Bedienungsanleitung E8/E80/E800"
     }
   },
-  "uncertain_fields": {},
+  "uncertain_fields": {
+    "model_name": "document covers several models; target variant is not stated in the document"
+  },
   "notes": [
     "Manual covers E8/E80/E800 with one data table; target variant E8 is set in sources.md.",
     "Technical data on page 42 of 48."

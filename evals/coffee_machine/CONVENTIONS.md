@@ -5,8 +5,12 @@ before labelling starts and apply to every document in the gold set.
 If a case is not covered, add a rule here first, then label.
 
 ## General
-- One product per document. If a document covers several variants,
-  the target variant is the one named in `sources.md`.
+- One product per document. If a document covers several models and
+  does not name the target variant, `target_variant` stays the variant
+  named in `sources.md`, the gold `model_name` stays that variant, and
+  `model_name` is listed in `uncertain_fields` with the reason
+  `document covers several models; target variant is not stated in the document`.
+  The field is excluded from scoring.
 - Gold values are stated in the schema unit (see
   `schemas/coffee_machine.yaml`). Int fields are rounded half up.
 - A value that the document does not state is `null`. Never infer a
@@ -51,12 +55,16 @@ If a case is not covered, add a rule here first, then label.
   weight. An unlabelled weight in the technical data is this
   weight.
 - `manufacturer`: brand name as printed on the document (e.g.
-  "Siemens", not the parent company "BSH"). A logo-only brand is
-  recorded and marked uncertain with the reason `logo only`.
+  "JURA", "Siemens"), not the legal company name and not the parent
+  company (e.g. "JURA Elektroapparate AG", "BSH"). A logo-only brand
+  is recorded and marked uncertain with the reason `logo only`.
 - `model_name`: the model code exactly as printed, without the
   manufacturer name (e.g. "EP2230/10", "TP553G07", "X90"). Series
   or marketing names are not part of the gold value. A model range
-  uses the first named pattern, and the field is uncertain.
+  uses the first named pattern, and the field is uncertain. If the
+  document covers several models and does not state the target
+  variant, `model_name` is uncertain with the reason
+  `document covers several models; target variant is not stated in the document`.
 - `description`: generated text. Not scored against gold.
 
 ## Comparison rules for scoring
@@ -84,3 +92,12 @@ Record every new rule with date and the document that triggered it.
   delonghi_ecam29x, "ECAM29X.6Y - 29X.8Y". `model_name` is uncertain.
 - 2026-12-01 – Apostrophes fold before string comparison:
   delonghi_ecam29x, "De’Longhi".
+- 2026-12-01 – Brand, not the legal company name: first live run,
+  jura_e8 and jura_a9. Every arm returned "JURA Elektroapparate AG"
+  because the prompt said only "Manufacturer". The extraction field
+  description now asks for the brand as printed (e.g. JURA, Siemens),
+  not the legal company name.
+- 2026-12-01 – Several models in one document: first live run,
+  jura_e8 ("E8/E80/E800") and jura_a9 ("A9/A900"). The target variant
+  is only in sources.md, so `model_name` is uncertain with reason
+  `document covers several models; target variant is not stated in the document`.

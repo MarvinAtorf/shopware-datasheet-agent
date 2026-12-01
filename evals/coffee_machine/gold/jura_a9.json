@@ -46,7 +46,9 @@
       "evidence": "Bedienungsanleitung A9/A900"
     }
   },
-  "uncertain_fields": {},
+  "uncertain_fields": {
+    "model_name": "document covers several models; target variant is not stated in the document"
+  },
   "notes": [
     "Multilingual manual; the two-column layout splits the data table (label and value can land on different lines)."
   ]

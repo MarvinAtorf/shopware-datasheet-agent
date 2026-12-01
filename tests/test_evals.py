@@ -484,6 +484,14 @@ def test_coffee_machine_gold_set_is_reviewed() -> None:
     by_name = {document.path.name: document for document in gold}
     assert by_name["bosch_tie20301.json"].uncertain_fields["manufacturer"] == "logo only"
     assert by_name["siemens_tk60001.json"].uncertain_fields["manufacturer"] == "logo only"
+    multi_model = "document covers several models; target variant is not stated in the document"
+    assert by_name["jura_e8.json"].uncertain_fields["model_name"] == multi_model
+    assert by_name["jura_a9.json"].uncertain_fields["model_name"] == multi_model
+    assert by_name["jura_e8.json"].target_variant == "E8"
+    assert by_name["jura_a9.json"].target_variant == "A9"
+    siemens = by_name["siemens_eq500_tp553g07.json"]
+    assert "manufacturer" not in siemens.uncertain_fields
+    assert siemens.fields["manufacturer"].value == "Siemens"
 
 
 def test_committed_pricing_file_is_only_read() -> None:
