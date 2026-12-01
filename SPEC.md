@@ -91,6 +91,14 @@ Every extracted field carries:
 
 Rule: a value without evidence found in the source text is flagged as
 "unsupported" in the UI and cannot be approved without manual edit.
+A quote may be several fragments separated by an ellipsis (`...` or
+`…`), a semicolon, or a line break. Fragments shorter than 3
+characters are ignored. Every remaining fragment must occur in the
+normalised source, all of them inside one window of 300 characters
+measured from the start of the leftmost match to the end of the
+rightmost. Every occurrence of the first fragment is tried. Fragment
+order does not matter. A quote that is itself in the source stays
+supported.
 
 ### 4.4 Categories in scope
 - `coffee_machine` – primary category, full gold set

@@ -21,6 +21,9 @@ FieldStatus = Literal[
 
 _TOLERANCE = Decimal("0.02")
 _LINE_HYPHEN = re.compile(r"(?<=[^\W\d_])[-\u00ad\u2010]\r?\n(?=[^\W\d_])")
+_STITCH = re.compile(r"\.\.\.|\u2026|;|[\r\n]+")
+_FRAGMENT_WINDOW = 300
+_MIN_FRAGMENT = 3
 # A dot before the first digit is a leader, not part of the number.
 _NUMBER = re.compile(r"(?<!\d)(\d+(?:[.,]\d+)+|\d+)(?![\d.,])")
 _CHAIN_GAP = re.compile(r"\s*[x×]\s*")
@@ -83,9 +86,24 @@ def normalize_for_evidence(text: str) -> str:
 
 
 def quote_in_source(evidence: str, normalized_source: str) -> bool:
-    """True when the quote is a non-empty contiguous piece of the normalized source."""
-    normalized_quote = normalize_for_evidence(evidence)
-    return bool(normalized_quote) and normalized_quote in normalized_source
+    """True when the quote is in the source, either whole or as nearby fragments.
+
+    A quote may be several fragments separated by an ellipsis, a semicolon,
+    or a line break. Fragments shorter than 3 characters are ignored. When
+    more than one fragment remains, every fragment must occur inside one
+    300-character span of the normalised source. Order does not matter, and
+    every occurrence of the first fragment is tried. A verbatim quote that
+    is itself in the source stays supported.
+    """
+    whole = normalize_for_evidence(evidence)
+    if whole and whole in normalized_source:
+        return True
+    fragments = _quote_fragments(evidence)
+    if not fragments:
+        return False
+    if len(fragments) == 1:
+        return fragments[0] in normalized_source
+    return _fragments_within_window(normalized_source, fragments, _FRAGMENT_WINDOW)
 
 
 def assess_fields(
@@ -131,6 +149,76 @@ def _assess_field(
         return FieldAssessment("supported", rounding_flag=matches[0].rounding_flag)
     closest = min(quantities, key=lambda item: abs(float(item.value) - float(value)))
     return FieldAssessment("inconsistent", rounding_flag=closest.rounding_flag)
+
+
+def number_in_source(
+    value: int | float,
+    schema_type: str,
+    unit: str | None,
+    normalized_source: str,
+) -> bool:
+    """True when the source contains a reading within ±2 % of value."""
+    for item in _quantities(normalized_source, unit, schema_type == "int"):
+        if _within(float(value), float(item.value)):
+            return True
+    return False
+
+
+def _quote_fragments(evidence: str) -> list[str]:
+    """Normalised fragments of at least 3 characters, in quote order."""
+    fragments: list[str] = []
+    for part in _STITCH.split(evidence):
+        normalized = normalize_for_evidence(part)
+        if len(normalized) >= _MIN_FRAGMENT:
+            fragments.append(normalized)
+    return fragments
+
+
+def _fragments_within_window(source: str, fragments: list[str], window: int) -> bool:
+    occurrences = [_occurrences(source, fragment) for fragment in fragments]
+    if any(not found for found in occurrences):
+        return False
+    first_length = len(fragments[0])
+    for start in occurrences[0]:
+        if _place_fragments(fragments, occurrences, 1, start, start + first_length, window):
+            return True
+    return False
+
+
+def _place_fragments(
+    fragments: list[str],
+    occurrences: list[list[int]],
+    index: int,
+    span_start: int,
+    span_end: int,
+    window: int,
+) -> bool:
+    if span_end - span_start > window:
+        return False
+    if index == len(fragments):
+        return True
+    length = len(fragments[index])
+    low = span_end - window
+    high = span_start + window - length
+    for start in occurrences[index]:
+        if start < low or start > high:
+            continue
+        next_start = min(span_start, start)
+        next_end = max(span_end, start + length)
+        if _place_fragments(fragments, occurrences, index + 1, next_start, next_end, window):
+            return True
+    return False
+
+
+def _occurrences(source: str, needle: str) -> list[int]:
+    found: list[int] = []
+    start = 0
+    while True:
+        index = source.find(needle, start)
+        if index < 0:
+            return found
+        found.append(index)
+        start = index + 1
 
 
 def _quantities(quote: str, schema_unit: str | None, as_int: bool) -> list[ConvertedValue]:
