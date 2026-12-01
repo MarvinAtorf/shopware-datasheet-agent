@@ -4,7 +4,7 @@ Clickable prototype that turns supplier datasheet PDFs into reviewed product
 data in a local Shopware 6 shop. Milestone M1 is the Shopware container and
 Admin API client. Milestone M2 extracts structured fields from a datasheet PDF.
 Milestone M3 checks each field's evidence and converts units. Milestone M4 is
-the review UI.
+the review UI. Milestone M4.1 runs that UI in Docker next to Shopware.
 
 ## Requirements
 
@@ -22,11 +22,16 @@ uv sync
 ## Shopware (M1)
 
 Pinned image: `dockware/shopware:6.7.16.2` (`linux/arm64`). Shopware is on
-host port 8080 so FastAPI can later use 8000.
+host port 8080 so the review app can use 8000.
+
+Shopware alone:
 
 ```bash
-docker compose up -d
+docker compose up -d shopware
 ```
+
+The Compose file also defines the review app. Starting both is described
+in [Run with Docker](#run-with-docker).
 
 Wait until the storefront answers at http://localhost:8080, then open
 http://localhost:8080/admin.
@@ -164,3 +169,39 @@ values written and the Shopware status. Uploaded PDFs are stored in
 git-ignored. A missing `ANTHROPIC_API_KEY`, `SHOPWARE_URL`,
 `SHOPWARE_ACCESS_KEY_ID`, or `SHOPWARE_SECRET_ACCESS_KEY` stops startup
 and names the missing variables.
+
+## Run with Docker
+
+The review app is the Compose service `app`, built for `linux/arm64`,
+next to Shopware. The browser uses http://localhost:8000. Inside the
+Compose network Shopware reaches the app at `http://app:8000`.
+
+Stop anything already listening on port 8000, then:
+
+```bash
+docker compose up -d --build
+```
+
+The uv command in Verify M4 stays the way to run the same app on the
+host. `.env` keeps `SHOPWARE_URL=http://localhost:8080` for that.
+The `app` service overrides it to `http://shopware`, because the
+Shopware service listens on port 80 inside the network.
+
+`data/` and `uploads/` are bind-mounted. Category schemas are copied
+into the image. The container runs as uid 1000. On macOS, if it cannot
+write `data/` or `uploads/`, set `APP_UID=501` in `.env` or the shell
+and build again:
+
+```bash
+APP_UID=501 docker compose up -d --build
+```
+
+`APP_NAME`, `APP_SECRET`, `APP_URL_INTERNAL`, and `APP_URL_PUBLIC` are
+for the Shopware App in M4.2. This app does not read them, and it
+starts when they are missing.
+
+From the Shopware container:
+
+```bash
+docker compose exec -T shopware curl -fsS http://app:8000/
+```

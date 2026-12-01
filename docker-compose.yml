@@ -7,5 +7,25 @@ services:
     volumes:
       - shopware-mysql:/var/lib/mysql
 
+  app:
+    build:
+      context: .
+      args:
+        APP_UID: ${APP_UID:-1000}
+    platform: linux/arm64
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
+      # Shopware listens on port 80 inside the Compose network.
+      # .env keeps http://localhost:8080 for uv on the host.
+      SHOPWARE_URL: http://shopware
+    volumes:
+      - ./data:/app/data
+      - ./uploads:/app/uploads
+    depends_on:
+      - shopware
+
 volumes:
   shopware-mysql:

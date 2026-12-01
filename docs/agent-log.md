@@ -80,3 +80,22 @@ sent to that shop; the write path is covered by the TestClient tests.
   its name was missing. The bug was found in that manual test, not
   by the test suite. The suite only covered "set missing" and "set
   complete", not "set created by an older schema".
+
+## M4.1
+
+Times are Europe/Berlin on 2026-12-01.
+
+- 13:29 — plan approved with two changes: copy the whole build
+  context after the dependency layer, and take the container uid
+  from `APP_UID` (default 1000).
+- 13:31 — `uv run pytest`: 102 passed, 1 live test deselected.
+  `docker compose up -d --build` started the app as uid 1000.
+  http://localhost:8000 returned the review page. Product search
+  for `SWDEMO` returned Shopware products, including SWDEMO10001.
+  From the Shopware container, `http://app:8000` returned the same
+  page. `APP_NAME`, `APP_SECRET`, `APP_URL_INTERNAL`, and
+  `APP_URL_PUBLIC` were unset, and the app was already running.
+
+The image installs runtime dependencies only. `SHOPWARE_URL` inside
+the app container is `http://shopware`. `.env` on the host is still
+`http://localhost:8080`.
