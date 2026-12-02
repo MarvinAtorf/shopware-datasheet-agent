@@ -5,15 +5,30 @@ data in a local Shopware 6 shop. Milestone M1 is the Shopware container and
 Admin API client. Milestone M2 extracts structured fields from a datasheet PDF.
 Milestone M3 checks each field's evidence and converts units. Milestone M4 is
 the review UI. Milestone M4.1 runs that UI in Docker next to Shopware.
-Milestone M4.2 is the Shopware App inside the admin.
+Milestone M4.2 is the Shopware App inside the admin. Milestone M5 is
+the eval runner: a gold set and three Claude arms. Milestone M5.1 adds
+three open-weight arms via Melious.
 
 ## Results
 
-The current report extends v3 with three Melious arms (run `20261202T111732Z`). Gemma 4 31B matches the Claude arms on field accuracy (1.000) at about Haiku's cost, with latency p50 48 s. Haiku remains the winner. DeepSeek V4 Flash is the cheapest arm and is on the Pareto front. There are no hallucinations. The Melious calls cost about 0.15 EUR.
+The current report is run `20261202T111732Z`: the v3 Claude rows plus three Melious arms. Haiku wins. Gemma ties the Claude arms on field accuracy at Haiku's cost, but its latency p50 is about 10× slower. DeepSeek is the cheapest arm and is on the Pareto front. Mistral failed twice because Melious does not enforce the tool schema. There are no hallucinations. The Melious calls cost 0.156 EUR.
+
+| arm | provider | parse rate | field accuracy | unsupported evidence | cost p50 (USD) | latency p50 (s) |
+| --- | --- | --- | --- | --- | --- | --- |
+| sonnet | Anthropic | 1.000 | 1.000 | 0.011 | 0.018130 | 5.3 |
+| haiku | Anthropic | 1.000 | 1.000 | 0.033 | 0.001016 | 4.5 |
+| haiku-fewshot | Anthropic | 1.000 | 1.000 | 0.022 | 0.001336 | 5.8 |
+| gemma-4-31b | Melious | 1.000 | 1.000 | 0.015 | 0.001071 | 48.1 |
+| deepseek-v4-flash | Melious | 0.963 | 0.972 | 0.085 | 0.000866 | 9.3 |
+| mistral-small-4 | Melious | 0.926 | 0.912 | 0.072 | 0.002051 | 11.7 |
 
 ![Cost vs. field accuracy per arm](evals/report/pareto.png)
 
-![Latency vs. field accuracy per document run](evals/report/runs.png)
+Each point is one arm. The bar runs from cost p50 to cost p95, and the line is the Pareto front of the complete arms.
+
+![Latency per document call by arm](evals/report/runs.png)
+
+Each dot is one successful call. An x is a failed call. The vertical spread keeps calls in the same row apart.
 
 The full report is [evals/report.md](evals/report.md). The first run is [evals/history/v1/report.md](evals/history/v1/report.md).
 
@@ -278,9 +293,11 @@ according to [evals/coffee_machine/CONVENTIONS.md](evals/coffee_machine/CONVENTI
 Drafts were created with Claude Opus 5.5 (effort: high). A human checks
 every field against the PDF before `reviewed` is set to true.
 
-The drafting model and the evaluated arms are from the same model family.
-That is a bias risk. The mitigation is the human review against the PDF
-and the evidence quote stored on every field.
+The drafting model and the three Claude arms are from the same model
+family. That is a bias risk. The three open-weight arms are from other
+families, and `gemma-4-31b` also scores 1.000, which argues against a
+gold set that favours Claude. The mitigation is the human review
+against the PDF and the evidence quote stored on every field.
 
 The few-shot example is a De'Longhi ESAM 3000.B. Gold document
 `delonghi_ecam29x` is the same brand. The haiku-fewshot arm sees
@@ -309,8 +326,19 @@ uv run --group evals python -m evals.runner \
   --dry-run
 ```
 
-That command spends nothing on the Messages API. A live run of the same
-matrix, without `--dry-run`, is about $1–$3.
+That command spends nothing on a model API. The eval runner reads
+`MELIOUS_API_KEY`. `MELIOUS_BASE_URL` is optional and defaults to
+`https://api.melious.ai/v1`.
+
+The Melious extend reuses the v3 Claude rows and calls only the
+open-weight cells:
+
+```bash
+uv run --group evals --env-file .env python -m evals.runner --extend 20261201T151730Z
+```
+
+That extend cost 0.156 EUR. A live run of the Claude-only matrix,
+without `--dry-run`, is about $1–$3.
 
 ## Iteration
 
@@ -327,6 +355,8 @@ and rescoring splits unsupported evidence from hallucinations.
 v1 is [evals/history/v1/report.md](evals/history/v1/report.md). The
 current [evals/report.md](evals/report.md) keeps the v3 Claude rows and
 adds the Melious extend.
+
+The table compares the Claude arms only, v1 against v3.
 
 | arm | field accuracy v1 | field accuracy v3 | manufacturer v1 | manufacturer v3 | model_name v1 | model_name v3 | cost p50 v1 (USD) | cost p50 v3 (USD) |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
