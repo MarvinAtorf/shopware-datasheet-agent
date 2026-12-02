@@ -474,6 +474,37 @@ def test_accept_reject_and_edit(tmp_path: Path) -> None:
         assert json.loads(_decision(app, run_id, "weight_grams")["final_value"]) == 80
 
 
+def test_long_description_previews_and_approve_keeps_the_full_text(tmp_path: Path) -> None:
+    long = (
+        "A compact fully automatic coffee machine with a ceramic grinder "
+        "and a milk system."
+    )
+    assert len(long) > 60
+    payload = _payload(description=_field("description", long, "", "medium"))
+    with _world(tmp_path, payload=payload) as (
+        client,
+        app,
+        _router,
+        _create_route,
+        patch_route,
+    ):
+        run_id, page = _start_run(client)
+        description = _row(page.text, "description")
+        weight = _row(page.text, "weight_grams")
+
+        assert "<details" in description
+        assert f"{long[:60]}…" in description
+        assert long in description
+        assert "<textarea" in description
+        assert "<details" not in weight
+
+        client.post(f"/runs/{run_id}/fields/description/accept")
+        approved = client.post(f"/runs/{run_id}/approve")
+
+    assert approved.status_code == 200
+    assert json.loads(patch_route.calls.last.request.content)["description"] == long
+
+
 def test_float_edit_accepts_comma_and_point(tmp_path: Path) -> None:
     with _world(tmp_path) as (client, app, _router, _create_route, _patch_route):
         run_id, _page = _start_run(client)
