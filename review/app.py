@@ -19,6 +19,10 @@ from pydantic import BaseModel
 
 from core.schema import SchemaError, load_category_schema
 from extraction.anthropic import AnthropicClient, ExtractionError
+
+# Haiku 5.5 matched Sonnet 5.5 on field accuracy in the coffee_machine evals
+# (evals/report.md) at about 1/18 of the cost, so the review app uses it by default.
+REVIEW_MODEL = "claude-haiku-5-5"
 from extraction.evidence import assess_fields
 from extraction.pipeline import extract_datasheet
 from extraction.result import ExtractionResult
@@ -516,7 +520,8 @@ def create_app_from_env() -> FastAPI:
 
     Reads ANTHROPIC_API_KEY, SHOPWARE_URL, SHOPWARE_ACCESS_KEY_ID,
     SHOPWARE_SECRET_ACCESS_KEY, APP_NAME, APP_SECRET, APP_URL_INTERNAL,
-    and APP_URL_PUBLIC. Does not read SHOPWARE_DEMO_PRODUCT_NUMBER.
+    and APP_URL_PUBLIC. EXTRACTION_MODEL is optional and defaults to
+    REVIEW_MODEL. Does not read SHOPWARE_DEMO_PRODUCT_NUMBER.
     """
     missing = [name for name in _REQUIRED_ENV if not os.environ.get(name, "").strip()]
     if missing:
@@ -529,7 +534,10 @@ def create_app_from_env() -> FastAPI:
             os.environ["SHOPWARE_ACCESS_KEY_ID"].strip(),
             os.environ["SHOPWARE_SECRET_ACCESS_KEY"].strip(),
         ),
-        llm=AnthropicClient(os.environ["ANTHROPIC_API_KEY"].strip()),
+        llm=AnthropicClient(
+            os.environ["ANTHROPIC_API_KEY"].strip(),
+            model=os.environ.get("EXTRACTION_MODEL", "").strip() or REVIEW_MODEL,
+        ),
         db_path=root / "data" / "review.sqlite",
         upload_dir=root / "uploads",
         schema_dir=root / "schemas",

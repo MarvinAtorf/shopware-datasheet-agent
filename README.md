@@ -28,6 +28,8 @@ custom fields through the Admin API.
 
 The current report is run `20261202T111732Z`: the v3 Claude rows plus three Melious arms. Haiku wins. Gemma ties the Claude arms on field accuracy at Haiku's cost, but its latency p50 is about 10× slower. DeepSeek is the cheapest arm and is on the Pareto front. Mistral failed twice because Melious does not enforce the tool schema. There are no hallucinations. The Melious calls cost 0.156 EUR.
 
+Based on this result the review app uses `claude-haiku-5-5` by default. Set `EXTRACTION_MODEL` in `.env` to use another model.
+
 | arm | provider | parse rate | field accuracy | unsupported evidence | cost p50 (USD) | latency p50 (s) |
 | --- | --- | --- | --- | --- | --- | --- |
 | sonnet | Anthropic | 1.000 | 1.000 | 0.011 | 0.018130 | 5.3 |

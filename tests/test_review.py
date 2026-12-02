@@ -273,6 +273,39 @@ def test_create_app_from_env_names_missing_variables(monkeypatch: pytest.MonkeyP
     assert "SHOPWARE_DEMO_PRODUCT_NUMBER" not in message
 
 
+def _set_required_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name, value in (
+        ("ANTHROPIC_API_KEY", "test-key"),
+        ("SHOPWARE_URL", "http://shopware.test"),
+        ("SHOPWARE_ACCESS_KEY_ID", "id"),
+        ("SHOPWARE_SECRET_ACCESS_KEY", "secret"),
+        ("APP_NAME", "DatasheetAgent"),
+        ("APP_SECRET", "ab" * 32),
+        ("APP_URL_INTERNAL", "http://app:8000"),
+        ("APP_URL_PUBLIC", "http://localhost:8000"),
+    ):
+        monkeypatch.setenv(name, value)
+
+
+@pytest.mark.parametrize(
+    ("configured", "expected"),
+    [("", "claude-haiku-5-5"), ("claude-sonnet-5-5", "claude-sonnet-5-5")],
+)
+def test_create_app_from_env_picks_the_extraction_model(
+    monkeypatch: pytest.MonkeyPatch, configured: str, expected: str
+) -> None:
+    import review.app as review_app
+
+    _set_required_env(monkeypatch)
+    monkeypatch.setenv("EXTRACTION_MODEL", configured)
+    captured: dict[str, object] = {}
+    monkeypatch.setattr(review_app, "create_app", lambda **kwargs: captured.update(kwargs))
+
+    create_app_from_env()
+
+    assert captured["llm"].model == expected
+
+
 def test_start_page_lists_categories_and_loads_vendored_htmx(tmp_path: Path) -> None:
     with _world(tmp_path) as (client, _app, _router, _create_route, _patch_route):
         page = client.get("/")
