@@ -308,8 +308,8 @@ The report names a winner only when every gold file is reviewed.
 
 ## Verify M5
 
-Unit tests do not call the Messages API. Matplotlib is in the `evals`
-dependency group:
+Unit tests do not call a model API (Anthropic or Melious). Matplotlib
+and seaborn are in the `evals` dependency group:
 
 ```bash
 uv run --group evals pytest
@@ -343,7 +343,7 @@ without `--dry-run`, is about $1–$3.
 ## Iteration
 
 The first run found specification gaps, not model errors. Numeric fields
-were correct for all arms in v1 and v3.
+were correct for all Claude arms in v1 and v3.
 
 v2 was discarded because the manufacturer prompt named gold brands (JURA,
 Siemens) and the report had no hallucination rate, so Sonnet returned
@@ -351,6 +351,16 @@ Siemens with empty evidence on bosch_tie20301.
 
 The first hallucination count mixed stitched quotes with invented values,
 and rescoring splits unsupported evidence from hallucinations.
+
+Run `20261202T111732Z` reused the 81 v3 Claude rows and added three
+open-weight arms. Two Mistral calls failed because description came
+back as a plain string, not {value, evidence}; Melious does not enforce
+strict tool schemas the way Claude does. One DeepSeek call spent all
+8192 tokens on reasoning and returned no tool call. gemma-4-31b matched
+the Claude arms on field accuracy, which supports the gold set as a
+model-independent reference. Open point: on bosch_tie20301 most arms
+read width 378 / height 247, the opposite of the uncertain gold
+assumption. The PDF still needs a recheck.
 
 v1 is [evals/history/v1/report.md](evals/history/v1/report.md). The
 current [evals/report.md](evals/report.md) keeps the v3 Claude rows and
