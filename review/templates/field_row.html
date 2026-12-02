@@ -3,31 +3,35 @@
   <td>{{ row.proposed_display }}{% if row.unit %} <span class="unit">{{ row.unit }}</span>{% endif %}</td>
   <td>{{ row.shopware_display }}{% if row.unit %} <span class="unit">{{ row.unit }}</span>{% endif %}</td>
   <td>{{ row.evidence }}</td>
-  <td><span class="status status-{{ row.status }}">{{ row.status }}</span></td>
-  <td>{% if row.rounding_flag %}rounded{% endif %}</td>
+  <td>
+    <span class="status status-{{ row.status }}">{{ row.status }}</span>
+    {% if row.rounding_flag %}<span class="rounding">rounded</span>{% endif %}
+  </td>
   <td>
     {{ row.decision_label }}
     {% if row.final_display is not none %}
     {{ row.final_display }}{% if row.unit %} <span class="unit">{{ row.unit }}</span>{% endif %}
     {% endif %}
-  </td>
-  <td>
     {% if row.error %}<p class="error">{{ row.error }}</p>{% endif %}
+  </td>
+  <td class="review">
     {% set accept_url = path_for('/runs/' ~ row.run_id ~ '/fields/' ~ row.field_name ~ '/accept', token, prefix) %}
     {% set reject_url = path_for('/runs/' ~ row.run_id ~ '/fields/' ~ row.field_name ~ '/reject', token, prefix) %}
-    {% set edit_url = path_for('/runs/' ~ row.run_id ~ '/fields/' ~ row.field_name ~ '/edit', token, prefix) %}
     {% if row.show_accept %}
     <form method="post" action="{{ accept_url }}" hx-post="{{ accept_url }}" hx-target="closest tr" hx-swap="outerHTML">
-      <button type="submit">Accept</button>
+      <button type="submit" aria-pressed="{{ 'true' if row.decision == 'accept' else 'false' }}">Accept</button>
     </form>
     {% endif %}
     <form method="post" action="{{ reject_url }}" hx-post="{{ reject_url }}" hx-target="closest tr" hx-swap="outerHTML">
-      <button type="submit">Reject</button>
+      <button type="submit" aria-pressed="{{ 'true' if row.decision == 'reject' else 'false' }}">Reject</button>
     </form>
+  </td>
+  <td class="edit">
+    {% set edit_url = path_for('/runs/' ~ row.run_id ~ '/fields/' ~ row.field_name ~ '/edit', token, prefix) %}
     <form method="post" action="{{ edit_url }}" hx-post="{{ edit_url }}" hx-target="closest tr" hx-swap="outerHTML">
       <input name="value" value="{{ row.edit_value }}" aria-label="{{ row.field_name }}">
       {% if row.unit %}<span class="unit">{{ row.unit }}</span>{% endif %}
-      <button type="submit">Save edit</button>
+      <button type="submit" aria-pressed="{{ 'true' if row.decision == 'edit' else 'false' }}">Save edit</button>
     </form>
   </td>
 </tr>

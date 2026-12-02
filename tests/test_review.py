@@ -197,11 +197,11 @@ def _writes(router: respx.MockRouter) -> list[tuple[str, str]]:
     return writes
 
 
-def _start_run(client: TestClient) -> tuple[int, httpx.Response]:
+def _start_run(client: TestClient, text: str = PDF_TEXT) -> tuple[int, httpx.Response]:
     response = client.post(
         "/runs",
         data={"product_id": "p1", "category": "widget"},
-        files={"datasheet": ("sheet.pdf", _minimal_pdf(PDF_TEXT), "application/pdf")},
+        files={"datasheet": ("sheet.pdf", _minimal_pdf(text), "application/pdf")},
     )
     assert response.status_code == 200, response.text
     match = re.search(r'data-run-id="(\d+)"', response.text)
@@ -381,18 +381,45 @@ def test_review_page_shows_usage_units_and_logs_the_run(tmp_path: Path) -> None:
     assert _decision(app, run_id, "description")["status"] == "generated"
 
 
+def test_review_header_and_rounding_badge(tmp_path: Path) -> None:
+    payload = _payload(weight_grams=_field("weight_grams", 10, "10,4 g"))
+    with _world(tmp_path, payload=payload) as (client, _app, _router, _create_route, _patch_route):
+        _run_id, page = _start_run(client, "Weight: 10,4 g")
+
+    header = re.search(r"<thead>[\s\S]*?</thead>", page.text)
+    assert header is not None
+    for name in (
+        "Field",
+        "Proposed",
+        "Current Shopware",
+        "Evidence",
+        "Status",
+        "Decision",
+        "Review",
+        "Edit",
+    ):
+        assert f"<th>{name}</th>" in header.group(0)
+    assert "Rounding" not in header.group(0)
+    cells = re.findall(r"<td[\s\S]*?</td>", _row(page.text, "weight_grams"))
+    assert "status-supported" in cells[4]
+    assert "rounded" in cells[4]
+    assert "rounded" not in cells[5]
+
+
 def test_accept_reject_and_edit(tmp_path: Path) -> None:
     with _world(tmp_path) as (client, app, _router, _create_route, _patch_route):
         run_id, _page = _start_run(client)
         accepted = client.post(f"/runs/{run_id}/fields/weight_grams/accept")
         assert accepted.status_code == 200
         assert 'data-decision="accept"' in accepted.text
+        assert 'aria-pressed="true">Accept<' in accepted.text
         assert _decision(app, run_id, "weight_grams")["decision"] == "accept"
         assert json.loads(_decision(app, run_id, "weight_grams")["final_value"]) == 100
 
         rejected = client.post(f"/runs/{run_id}/fields/weight_grams/reject")
         assert rejected.status_code == 200
         assert 'data-decision="reject"' in rejected.text
+        assert 'aria-pressed="true">Reject<' in rejected.text
         assert _decision(app, run_id, "weight_grams")["decision"] == "reject"
         assert _decision(app, run_id, "weight_grams")["final_value"] is None
 

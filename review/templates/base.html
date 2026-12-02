@@ -152,7 +152,7 @@
       font-size: 0.85rem;
     }
     th, td {
-      padding: 0.5rem 0.6rem;
+      padding: 0.4rem 0.45rem;
       vertical-align: top;
       text-align: left;
       border-bottom: 1px solid var(--color-border-secondary-default);
@@ -165,25 +165,54 @@
       text-transform: uppercase;
       letter-spacing: 0.02em;
       color: var(--color-text-secondary-default);
-      padding-right: 0.4rem;
     }
-    th:nth-child(1) { width: 132px; }
-    th:nth-child(2), th:nth-child(3) { width: 68px; }
-    th:nth-child(5) { width: 80px; }
-    th:nth-child(6) { width: 72px; }
-    th:nth-child(7) { width: 82px; }
-    th:nth-child(8) { width: 182px; }
+    th:nth-child(1) { width: 100px; }
+    th:nth-child(2) { width: 74px; }
+    th:nth-child(3) { width: 78px; }
+    th:nth-child(5) { width: 106px; }
+    th:nth-child(6) { width: 82px; }
+    th:nth-child(7) { width: 136px; }
+    th:nth-child(8) { width: 172px; }
     tbody tr:last-child td { border-bottom: 0; }
-    th, td:first-child { overflow-wrap: normal; }
+    th, td:first-child, td:not(:nth-child(4)) { overflow-wrap: normal; word-break: normal; }
     td:first-child { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.72rem; }
     td:nth-child(4) { overflow-wrap: anywhere; }
     tr[data-decision="accept"] td,
     tr[data-decision="edit"] td { background: var(--color-background-positive-default); }
     tr[data-decision="reject"] td { background: var(--color-background-critical-default); color: var(--color-text-secondary-default); }
-    td button { padding: 0.2rem 0.55rem; font-size: 0.78rem; }
-    td:last-child form { display: inline-block; margin: 0 0.15rem 0.3rem 0; }
-    td:last-child form[action*="/edit"] { display: flex; gap: 0.25rem; align-items: center; margin: 0; white-space: nowrap; }
-    td form[action*="/edit"] input { width: 3.8rem; font-size: 0.78rem; padding: 0.2rem 0.4rem; }
+    tr[data-decision="reject"] form[action*="/accept"] button,
+    tr[data-decision="edit"] form[action*="/accept"] button {
+      background: var(--color-background-primary-default);
+      border-color: var(--color-border-primary-default);
+      color: var(--color-text-primary-default);
+    }
+    tr[data-decision="reject"] form[action*="/reject"] button {
+      background: var(--color-text-critical-default);
+      border-color: var(--color-text-critical-default);
+      color: var(--color-static-white);
+    }
+    tr[data-decision="edit"] form[action*="/edit"] button {
+      background: var(--color-interaction-primary-default);
+      border-color: var(--color-interaction-primary-default);
+      color: var(--color-static-white);
+    }
+    td button { padding: 0.2rem 0.4rem; font-size: 0.78rem; }
+    td.review { white-space: nowrap; }
+    td.review form { display: inline-block; margin: 0 0.2rem 0 0; vertical-align: middle; }
+    td.review form:last-child { margin-right: 0; }
+    td.edit form { display: flex; gap: 0.25rem; align-items: center; margin: 0; white-space: nowrap; }
+    td.edit form input { width: 3.2rem; font-size: 0.78rem; padding: 0.2rem 0.4rem; }
+    .rounding {
+      display: block;
+      width: fit-content;
+      margin-top: 0.25rem;
+      padding: 0.05rem 0.4rem;
+      border-radius: var(--border-radius-round);
+      font-size: 0.68rem;
+      font-weight: 600;
+      background: var(--color-background-tertiary-default);
+      color: var(--color-text-secondary-default);
+    }
 
     .unit { color: var(--color-text-secondary-default); }
     .error { color: var(--color-text-critical-default); }
