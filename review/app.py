@@ -19,6 +19,10 @@ from pydantic import BaseModel
 
 from core.schema import SchemaError, load_category_schema
 from extraction.anthropic import AnthropicClient, ExtractionError
+
+# Haiku 5.5 matched Sonnet 5.5 on field accuracy in the coffee_machine evals
+# (evals/report.md) at about 1/18 of the cost, so the review app uses it by default.
+REVIEW_MODEL = "claude-haiku-5-5"
 from extraction.evidence import assess_fields
 from extraction.pipeline import extract_datasheet
 from extraction.result import ExtractionResult
@@ -202,13 +206,20 @@ def create_app(
         return render(
             request,
             "field_row.html",
-            {"row": _row_view(field, error=error, edit_value=edit_value)},
+            {
+                "row": _row_view(
+                    field,
+                    error=error,
+                    edit_value=edit_value,
+                    long=_field_is_long(schema_dir, db_path, field),
+                )
+            },
             status_code,
             page,
         )
 
     def review_page(request: Request, run: Run, page: _Page):
-        return render(request, "review.html", _review_context(db_path, run), page=page)
+        return render(request, "review.html", _review_context(db_path, schema_dir, run), page=page)
 
     def create_run(
         request: Request,
@@ -509,7 +520,8 @@ def create_app_from_env() -> FastAPI:
 
     Reads ANTHROPIC_API_KEY, SHOPWARE_URL, SHOPWARE_ACCESS_KEY_ID,
     SHOPWARE_SECRET_ACCESS_KEY, APP_NAME, APP_SECRET, APP_URL_INTERNAL,
-    and APP_URL_PUBLIC. Does not read SHOPWARE_DEMO_PRODUCT_NUMBER.
+    and APP_URL_PUBLIC. EXTRACTION_MODEL is optional and defaults to
+    REVIEW_MODEL. Does not read SHOPWARE_DEMO_PRODUCT_NUMBER.
     """
     missing = [name for name in _REQUIRED_ENV if not os.environ.get(name, "").strip()]
     if missing:
@@ -522,7 +534,10 @@ def create_app_from_env() -> FastAPI:
             os.environ["SHOPWARE_ACCESS_KEY_ID"].strip(),
             os.environ["SHOPWARE_SECRET_ACCESS_KEY"].strip(),
         ),
-        llm=AnthropicClient(os.environ["ANTHROPIC_API_KEY"].strip()),
+        llm=AnthropicClient(
+            os.environ["ANTHROPIC_API_KEY"].strip(),
+            model=os.environ.get("EXTRACTION_MODEL", "").strip() or REVIEW_MODEL,
+        ),
         db_path=root / "data" / "review.sqlite",
         upload_dir=root / "uploads",
         schema_dir=root / "schemas",
@@ -624,12 +639,28 @@ def _shopware_value(product: dict[str, Any], schema: dict[str, Any], field_name:
     return custom.get(technical[field_name])
 
 
-def _review_context(db_path: Path, run: Run) -> dict[str, Any]:
+def _review_context(db_path: Path, schema_dir: Path, run: Run) -> dict[str, Any]:
     return {
         "run": run,
-        "rows": [_row_view(field) for field in list_fields(db_path, run.id)],
+        "rows": [
+            _row_view(field, long=_field_is_long(schema_dir, db_path, field))
+            for field in list_fields(db_path, run.id)
+        ],
         "duration_display": f"{run.duration_seconds:.2f}",
     }
+
+
+def _field_is_long(schema_dir: Path, db_path: Path, field: FieldDecision) -> bool:
+    """True when the loaded schema marks this field as long text."""
+    run = get_run(db_path, field.run_id)
+    if run is None:
+        return False
+    try:
+        _path, schema = resolve_schema(schema_dir, run.category)
+    except SchemaError:
+        return False
+    match = next((item for item in schema["fields"] if item["name"] == field.field_name), None)
+    return bool(match and match.get("long") is True)
 
 
 def _row_view(
@@ -637,6 +668,7 @@ def _row_view(
     *,
     error: str | None = None,
     edit_value: str | None = None,
+    long: bool = False,
 ) -> dict[str, Any]:
     if edit_value is None:
         if field.decision in {"accept", "edit"} and field.final_value is not None:
@@ -663,6 +695,7 @@ def _row_view(
         "show_accept": accept_error(field.status) is None,
         "edit_value": edit_value,
         "error": error,
+        "long": long,
     }
 
 

@@ -14,69 +14,127 @@
     });
   </script>
   <style>
-    /* Neutral admin look sized for the Shopware modal (about 900 px wide). */
+    /* Meteor design tokens, Shopware 6.7.16.2.
+       The action-button iframe does not receive the admin theme, so dark
+       follows prefers-color-scheme. An admin user who forces the opposite
+       of the OS theme will not match. */
+    @font-face {
+      font-family: "Inter";
+      font-style: normal;
+      font-weight: 400;
+      font-display: swap;
+      src: url("/static/fonts/inter-latin-400.woff2") format("woff2");
+      unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+    }
+    @font-face {
+      font-family: "Inter";
+      font-style: normal;
+      font-weight: 600;
+      font-display: swap;
+      src: url("/static/fonts/inter-latin-600.woff2") format("woff2");
+      unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+    }
     :root {
-      --text: #1b2733;
-      --muted: #5f6b7a;
-      --border: #d9dee5;
-      --surface: #f6f8fa;
-      --primary: #0870ff;
-      --primary-dark: #0558cc;
+      color-scheme: light dark;
+      --color-text-primary-default: #1e1e24;
+      --color-text-secondary-default: #696a6e;
+      --color-text-brand-default: #0870ff;
+      --color-text-critical-default: #e2262a;
+      --color-text-positive-default: #00470a;
+      --color-text-attention-default: #533600;
+      --color-background-primary-default: #ffffff;
+      --color-background-secondary-default: #fafbfe;
+      --color-background-tertiary-default: #f2f3f8;
+      --color-background-brand-default: #f0f6ff;
+      --color-background-positive-default: #e1ffe0;
+      --color-background-critical-default: #fff2f0;
+      --color-background-attention-default: #fff3e3;
+      --color-border-primary-default: #cdced4;
+      --color-border-secondary-default: #e2e3e9;
+      --color-border-brand-selected: #0870ff;
+      --color-interaction-primary-default: #0870ff;
+      --color-interaction-primary-hover: #005cd7;
+      --color-static-white: #ffffff;
+      --border-radius-xs: .25rem;
+      --border-radius-s: .375rem;
+      --border-radius-card: .5rem;
+      --border-radius-round: 624.9375rem;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --color-text-primary-default: #e2e3e9;
+        --color-text-secondary-default: #a5a6ab;
+        --color-text-brand-default: #4a8fff;
+        --color-text-critical-default: #fc4945;
+        --color-text-positive-default: #e1ffe0;
+        --color-text-attention-default: #fff3e3;
+        --color-background-primary-default: #1e1e24;
+        --color-background-secondary-default: #26262b;
+        --color-background-tertiary-default: #2d2e32;
+        --color-background-brand-default: #00153e;
+        --color-background-positive-default: #002002;
+        --color-background-critical-default: #360002;
+        --color-background-attention-default: #241500;
+        --color-border-primary-default: #3d3e42;
+        --color-border-secondary-default: #26262b;
+        --color-border-brand-selected: #0870ff;
+        --color-interaction-primary-default: #0870ff;
+        --color-interaction-primary-hover: #005cd7;
+        --color-static-white: #ffffff;
+      }
     }
     * { box-sizing: border-box; }
     body {
-      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+      font-family: "Inter", ui-sans-serif, system-ui, sans-serif;
       font-size: 14px;
       line-height: 1.45;
       margin: 0;
       padding: 1.25rem 1.5rem 2rem;
-      background: #fff;
-      color: var(--text);
+      background: var(--color-background-primary-default);
+      color: var(--color-text-primary-default);
     }
     h1 { font-size: 1.35rem; font-weight: 600; margin: 0 0 0.75rem; }
     p { margin: 0.4rem 0 0.8rem; }
-    a { color: var(--primary); }
+    a { color: var(--color-text-brand-default); }
     ul { padding-left: 1.2rem; }
     li { margin: 0.2rem 0; }
-    label { display: block; margin: 0 0 0.3rem; font-weight: 600; font-size: 0.85rem; color: var(--muted); }
-    input, select {
+    label { display: block; margin: 0 0 0.3rem; font-weight: 600; font-size: 0.85rem; color: var(--color-text-secondary-default); }
+    input, select, textarea {
       font: inherit;
       color: inherit;
-      border: 1px solid var(--border);
-      border-radius: 6px;
+      border: 1px solid var(--color-border-primary-default);
+      border-radius: var(--border-radius-s);
       padding: 0.35rem 0.5rem;
-      background: #fff;
+      background: var(--color-background-primary-default);
     }
-    input[type="file"] { border-style: dashed; padding: 0.6rem; width: 100%; max-width: 32rem; background: var(--surface); }
+    input[type="file"] { border-style: dashed; padding: 0.6rem; width: 100%; max-width: 32rem; background: var(--color-background-secondary-default); }
     input[type="search"] { width: 100%; max-width: 32rem; }
 
     button {
       font: inherit;
       font-size: 0.85rem;
       font-weight: 600;
-      border: 1px solid var(--border);
-      border-radius: 6px;
+      border: 1px solid var(--color-border-primary-default);
+      border-radius: var(--border-radius-xs);
       padding: 0.3rem 0.75rem;
-      background: #fff;
-      color: var(--text);
+      background: var(--color-background-primary-default);
+      color: var(--color-text-primary-default);
       cursor: pointer;
       white-space: nowrap;
     }
-    button:hover { background: var(--surface); }
+    button:hover { background: var(--color-background-secondary-default); }
     button:disabled { opacity: 0.5; cursor: default; }
-    /* Primary actions: Extract, Accept, Approve. */
+    /* Primary actions outside the review table: Extract and Approve. */
     form[action$="/runs"] button[type="submit"],
     form[action*="/runs?"] button[type="submit"],
-    form[action*="/accept"] button,
     form[action*="/approve"] button {
-      background: var(--primary);
-      border-color: var(--primary);
-      color: #fff;
+      background: var(--color-interaction-primary-default);
+      border-color: var(--color-interaction-primary-default);
+      color: var(--color-static-white);
     }
     form[action$="/runs"] button[type="submit"]:hover,
     form[action*="/runs?"] button[type="submit"]:hover,
-    form[action*="/accept"] button:hover,
-    form[action*="/approve"] button:hover { background: var(--primary-dark); }
+    form[action*="/approve"] button:hover { background: var(--color-interaction-primary-hover); }
     form[action*="/approve"] { margin-top: 1rem; }
     form[action*="/approve"] button { font-size: 0.95rem; padding: 0.5rem 1.4rem; }
 
@@ -86,63 +144,124 @@
       border-collapse: separate;
       border-spacing: 0;
       width: 100%;
-      border: 1px solid var(--border);
-      border-radius: 8px;
+      border: 1px solid var(--color-border-primary-default);
+      border-radius: var(--border-radius-card);
       overflow: hidden;
       font-size: 0.85rem;
     }
     th, td {
-      padding: 0.5rem 0.6rem;
+      padding: 0.4rem 0.45rem;
       vertical-align: top;
       text-align: left;
-      border-bottom: 1px solid var(--border);
+      border-bottom: 1px solid var(--color-border-secondary-default);
       overflow-wrap: break-word;
     }
     th {
-      background: var(--surface);
+      background: var(--color-background-tertiary-default);
       font-size: 0.68rem;
       font-weight: 600;
       text-transform: uppercase;
       letter-spacing: 0.02em;
-      color: var(--muted);
-      padding-right: 0.4rem;
+      color: var(--color-text-secondary-default);
     }
-    th:nth-child(1) { width: 132px; }
-    th:nth-child(2), th:nth-child(3) { width: 68px; }
-    th:nth-child(5) { width: 80px; }
-    th:nth-child(6) { width: 72px; }
-    th:nth-child(7) { width: 82px; }
-    th:nth-child(8) { width: 182px; }
+    /* Widths checked at the modal size 898x658; Evidence takes the remaining space. */
+    th { padding-right: 0.5rem; }
+    th:nth-child(1) { width: 138px; }
+    th:nth-child(2) { width: 66px; }
+    th:nth-child(3) { width: 72px; }
+    th:nth-child(5) { width: 84px; }
+    th:nth-child(6) { width: 78px; }
+    th:nth-child(7) { width: 74px; }
+    th:nth-child(8) { width: 126px; }
     tbody tr:last-child td { border-bottom: 0; }
-    th, td:first-child { overflow-wrap: normal; }
-    td:first-child { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.72rem; }
-    td:nth-child(4) { overflow-wrap: anywhere; }
+    th, td:first-child, td:not(:nth-child(4)) { overflow-wrap: normal; word-break: normal; }
+    td:first-child { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.7rem; }
+    /* Evidence may contain long dotted leaders; let them wrap inside the cell. */
+    td:nth-child(4) { overflow-wrap: anywhere; word-break: normal; }
     tr[data-decision="accept"] td,
-    tr[data-decision="edit"] td { background: #f3fbf5; }
-    tr[data-decision="reject"] td { background: #fbf3f3; color: var(--muted); }
-    td button { padding: 0.2rem 0.55rem; font-size: 0.78rem; }
-    td:last-child form { display: inline-block; margin: 0 0.15rem 0.3rem 0; }
-    td:last-child form[action*="/edit"] { display: flex; gap: 0.25rem; align-items: center; margin: 0; white-space: nowrap; }
-    td form[action*="/edit"] input { width: 3.8rem; font-size: 0.78rem; padding: 0.2rem 0.4rem; }
+    tr[data-decision="edit"] td {
+      background: color-mix(in srgb, var(--color-background-positive-default) 40%, var(--color-background-primary-default));
+    }
+    tr[data-decision="accept"] td:first-child,
+    tr[data-decision="edit"] td:first-child {
+      border-left: 3px solid var(--color-text-positive-default);
+    }
+    tr[data-decision="reject"] td {
+      background: color-mix(in srgb, var(--color-background-critical-default) 40%, var(--color-background-primary-default));
+    }
+    tr[data-decision="reject"] td:first-child {
+      border-left: 3px solid var(--color-text-critical-default);
+    }
+    tr[data-decision="accept"] form[action*="/accept"] button {
+      background: var(--color-interaction-primary-default);
+      border-color: var(--color-interaction-primary-default);
+      color: var(--color-static-white);
+    }
+    tr[data-decision="accept"] form[action*="/accept"] button:hover {
+      background: var(--color-interaction-primary-hover);
+    }
+    tr[data-decision="reject"] form[action*="/reject"] button {
+      background: var(--color-text-critical-default);
+      border-color: var(--color-text-critical-default);
+      color: var(--color-static-white);
+    }
+    tr[data-decision="edit"] form[action*="/edit"] button {
+      background: var(--color-interaction-primary-default);
+      border-color: var(--color-interaction-primary-default);
+      color: var(--color-static-white);
+    }
+    tr[data-decision="edit"] form[action*="/edit"] button:hover {
+      background: var(--color-interaction-primary-hover);
+    }
+    td button { padding: 0.2rem 0.4rem; font-size: 0.78rem; }
+    td.review form { display: block; margin: 0 0 0.3rem; }
+    td.review form:last-child { margin-bottom: 0; }
+    td.review button { width: 100%; }
+    td.edit form { display: flex; gap: 0.2rem; align-items: center; margin: 0; white-space: nowrap; }
+    td.edit form input { width: 3.9rem; min-width: 0; font-size: 0.78rem; padding: 0.2rem 0.4rem; }
+    td.edit form:has(textarea) {
+      flex-direction: column;
+      align-items: stretch;
+      white-space: normal;
+    }
+    td.edit form textarea {
+      width: 100%;
+      min-width: 0;
+      box-sizing: border-box;
+      font-size: 0.78rem;
+      padding: 0.2rem 0.4rem;
+      resize: vertical;
+    }
+    .rounding {
+      display: block;
+      width: fit-content;
+      margin-top: 0.25rem;
+      padding: 0.05rem 0.4rem;
+      border-radius: var(--border-radius-round);
+      font-size: 0.68rem;
+      font-weight: 600;
+      background: var(--color-background-tertiary-default);
+      color: var(--color-text-secondary-default);
+    }
 
-    .unit { color: var(--muted); }
-    .error { color: #9b1c1c; }
-    .warning { color: #8a5a00; }
+    .unit { color: var(--color-text-secondary-default); }
+    .error { color: var(--color-text-critical-default); }
+    .warning { color: var(--color-text-attention-default); }
     .status {
       display: inline-block;
       padding: 0.1rem 0.5rem;
-      border-radius: 999px;
+      border-radius: var(--border-radius-round);
       font-size: 0.75rem;
       font-weight: 600;
       white-space: nowrap;
     }
-    .status-supported { background: #e3f6e8; color: #1c6b35; }
-    .status-unsupported { background: #fbe0e0; color: #9b1c1c; }
-    .status-inconsistent { background: #fde9d4; color: #8a4b00; }
-    .status-unverified { background: #ececec; color: #4a4a4a; }
-    .status-generated { background: #dde9f8; color: #1d4f91; }
-    .status-missing { background: #eeeeee; color: #555; }
-    #extracting { margin-left: 0.6rem; color: var(--muted); }
+    .status-supported { background: var(--color-background-positive-default); color: var(--color-text-positive-default); }
+    .status-unsupported { background: var(--color-background-critical-default); color: var(--color-text-critical-default); }
+    .status-inconsistent { background: var(--color-background-attention-default); color: var(--color-text-attention-default); }
+    .status-unverified { background: var(--color-background-tertiary-default); color: var(--color-text-secondary-default); }
+    .status-generated { background: var(--color-background-brand-default); color: var(--color-text-brand-default); }
+    .status-missing { background: var(--color-background-tertiary-default); color: var(--color-text-secondary-default); }
+    #extracting { margin-left: 0.6rem; color: var(--color-text-secondary-default); }
     .htmx-indicator { display: none; }
     .htmx-request .htmx-indicator,
     .htmx-request.htmx-indicator { display: inline; }

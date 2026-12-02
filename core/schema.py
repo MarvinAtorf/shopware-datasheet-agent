@@ -27,6 +27,7 @@ COMMON_FIELDS = (
     {
         "name": "description",
         "type": "str",
+        "long": True,
         "description": "Product description, 2-3 sentences, generated from the datasheet",
     },
 )

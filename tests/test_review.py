@@ -197,11 +197,11 @@ def _writes(router: respx.MockRouter) -> list[tuple[str, str]]:
     return writes
 
 
-def _start_run(client: TestClient) -> tuple[int, httpx.Response]:
+def _start_run(client: TestClient, text: str = PDF_TEXT) -> tuple[int, httpx.Response]:
     response = client.post(
         "/runs",
         data={"product_id": "p1", "category": "widget"},
-        files={"datasheet": ("sheet.pdf", _minimal_pdf(PDF_TEXT), "application/pdf")},
+        files={"datasheet": ("sheet.pdf", _minimal_pdf(text), "application/pdf")},
     )
     assert response.status_code == 200, response.text
     match = re.search(r'data-run-id="(\d+)"', response.text)
@@ -273,6 +273,39 @@ def test_create_app_from_env_names_missing_variables(monkeypatch: pytest.MonkeyP
     assert "SHOPWARE_DEMO_PRODUCT_NUMBER" not in message
 
 
+def _set_required_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name, value in (
+        ("ANTHROPIC_API_KEY", "test-key"),
+        ("SHOPWARE_URL", "http://shopware.test"),
+        ("SHOPWARE_ACCESS_KEY_ID", "id"),
+        ("SHOPWARE_SECRET_ACCESS_KEY", "secret"),
+        ("APP_NAME", "DatasheetAgent"),
+        ("APP_SECRET", "ab" * 32),
+        ("APP_URL_INTERNAL", "http://app:8000"),
+        ("APP_URL_PUBLIC", "http://localhost:8000"),
+    ):
+        monkeypatch.setenv(name, value)
+
+
+@pytest.mark.parametrize(
+    ("configured", "expected"),
+    [("", "claude-haiku-5-5"), ("claude-sonnet-5-5", "claude-sonnet-5-5")],
+)
+def test_create_app_from_env_picks_the_extraction_model(
+    monkeypatch: pytest.MonkeyPatch, configured: str, expected: str
+) -> None:
+    import review.app as review_app
+
+    _set_required_env(monkeypatch)
+    monkeypatch.setenv("EXTRACTION_MODEL", configured)
+    captured: dict[str, object] = {}
+    monkeypatch.setattr(review_app, "create_app", lambda **kwargs: captured.update(kwargs))
+
+    create_app_from_env()
+
+    assert captured["llm"].model == expected
+
+
 def test_start_page_lists_categories_and_loads_vendored_htmx(tmp_path: Path) -> None:
     with _world(tmp_path) as (client, _app, _router, _create_route, _patch_route):
         page = client.get("/")
@@ -286,6 +319,21 @@ def test_start_page_lists_categories_and_loads_vendored_htmx(tmp_path: Path) -> 
     assert 'hx-indicator="#extracting"' in page.text
     assert script.status_code == 200
     assert "2.0.11" in script.text
+
+
+def test_start_page_serves_inter_and_shopware_tokens(tmp_path: Path) -> None:
+    with _world(tmp_path) as (client, _app, _router, _create_route, _patch_route):
+        page = client.get("/")
+        regular = client.get("/static/fonts/inter-latin-400.woff2")
+        semibold = client.get("/static/fonts/inter-latin-600.woff2")
+
+    assert page.status_code == 200
+    assert "var(--color-interaction-primary-default)" in page.text
+    assert "/static/fonts/inter-latin-400.woff2" in page.text
+    assert regular.status_code == 200
+    assert regular.content[:4] == b"wOF2"
+    assert semibold.status_code == 200
+    assert semibold.content[:4] == b"wOF2"
 
 
 def test_product_search_queries_number_or_name(tmp_path: Path) -> None:
@@ -346,6 +394,14 @@ def test_review_page_shows_usage_units_and_logs_the_run(tmp_path: Path) -> None:
     assert 'class="unit"' not in description
     assert "Old description" in description
     assert "generated" in description
+    assert '<textarea name="value" rows="3"' in description
+    assert "A small widget." in description
+    manufacturer = _row(page.text, "manufacturer")
+    assert "<textarea" not in manufacturer
+    assert '<input name="value"' in manufacturer
+    primary = page.text.split("Primary actions", 1)[1].split("Review table", 1)[0]
+    assert "/accept" not in primary
+    assert 'tr[data-decision="accept"] form[action*="/accept"] button' in page.text
     row = _run_row(app, run_id)
     assert row["product_id"] == "p1"
     assert row["product_number"] == "SW10001"
@@ -366,18 +422,45 @@ def test_review_page_shows_usage_units_and_logs_the_run(tmp_path: Path) -> None:
     assert _decision(app, run_id, "description")["status"] == "generated"
 
 
+def test_review_header_and_rounding_badge(tmp_path: Path) -> None:
+    payload = _payload(weight_grams=_field("weight_grams", 10, "10,4 g"))
+    with _world(tmp_path, payload=payload) as (client, _app, _router, _create_route, _patch_route):
+        _run_id, page = _start_run(client, "Weight: 10,4 g")
+
+    header = re.search(r"<thead>[\s\S]*?</thead>", page.text)
+    assert header is not None
+    for name in (
+        "Field",
+        "Proposed",
+        "Current Shopware",
+        "Evidence",
+        "Status",
+        "Decision",
+        "Review",
+        "Edit",
+    ):
+        assert f"<th>{name}</th>" in header.group(0)
+    assert "Rounding" not in header.group(0)
+    cells = re.findall(r"<td[\s\S]*?</td>", _row(page.text, "weight_grams"))
+    assert "status-supported" in cells[4]
+    assert "rounded" in cells[4]
+    assert "rounded" not in cells[5]
+
+
 def test_accept_reject_and_edit(tmp_path: Path) -> None:
     with _world(tmp_path) as (client, app, _router, _create_route, _patch_route):
         run_id, _page = _start_run(client)
         accepted = client.post(f"/runs/{run_id}/fields/weight_grams/accept")
         assert accepted.status_code == 200
         assert 'data-decision="accept"' in accepted.text
+        assert 'aria-pressed="true">Accept<' in accepted.text
         assert _decision(app, run_id, "weight_grams")["decision"] == "accept"
         assert json.loads(_decision(app, run_id, "weight_grams")["final_value"]) == 100
 
         rejected = client.post(f"/runs/{run_id}/fields/weight_grams/reject")
         assert rejected.status_code == 200
         assert 'data-decision="reject"' in rejected.text
+        assert 'aria-pressed="true">Reject<' in rejected.text
         assert _decision(app, run_id, "weight_grams")["decision"] == "reject"
         assert _decision(app, run_id, "weight_grams")["final_value"] is None
 
@@ -387,6 +470,7 @@ def test_accept_reject_and_edit(tmp_path: Path) -> None:
         )
         assert edited.status_code == 200
         assert 'data-decision="edit"' in edited.text
+        assert 'aria-label="Save edit for weight_grams" aria-pressed="true">Save<' in edited.text
         assert json.loads(_decision(app, run_id, "weight_grams")["final_value"]) == 80
 
 
