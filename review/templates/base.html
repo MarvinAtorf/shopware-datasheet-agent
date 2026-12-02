@@ -232,6 +232,18 @@
       padding: 0.2rem 0.4rem;
       resize: vertical;
     }
+    /* Long text (description) shows a three-line preview that expands on click. */
+    details.long-text { overflow-wrap: normal; word-break: normal; }
+    details.long-text summary {
+      font-size: 0.75rem;
+      color: var(--color-text-secondary-default);
+      cursor: pointer;
+      overflow: hidden;
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 3;
+    }
+    details.long-text[open] summary { display: block; margin-bottom: 0.25rem; }
     .rounding {
       display: block;
       width: fit-content;

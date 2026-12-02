@@ -1,7 +1,14 @@
+{% macro preview(text) -%}
+{% if row.long and text and text|length > 60 -%}
+<details class="long-text"><summary>{{ text[:60] }}…</summary>{{ text }}</details>
+{%- else -%}
+{{ text }}
+{%- endif %}
+{%- endmacro %}
 <tr id="field-{{ row.field_name }}" data-field="{{ row.field_name }}" data-status="{{ row.status }}" data-decision="{{ row.decision }}">
   <td>{{ row.field_name }}</td>
-  <td>{{ row.proposed_display }}{% if row.unit %} <span class="unit">{{ row.unit }}</span>{% endif %}</td>
-  <td>{{ row.shopware_display }}{% if row.unit %} <span class="unit">{{ row.unit }}</span>{% endif %}</td>
+  <td>{{ preview(row.proposed_display) }}{% if row.unit %} <span class="unit">{{ row.unit }}</span>{% endif %}</td>
+  <td>{{ preview(row.shopware_display) }}{% if row.unit %} <span class="unit">{{ row.unit }}</span>{% endif %}</td>
   <td>{{ row.evidence }}</td>
   <td>
     <span class="status status-{{ row.status }}">{{ row.status }}</span>
@@ -10,7 +17,7 @@
   <td>
     {{ row.decision_label }}
     {% if row.final_display is not none %}
-    {{ row.final_display }}{% if row.unit %} <span class="unit">{{ row.unit }}</span>{% endif %}
+    {{ preview(row.final_display) }}{% if row.unit %} <span class="unit">{{ row.unit }}</span>{% endif %}
     {% endif %}
     {% if row.error %}<p class="error">{{ row.error }}</p>{% endif %}
   </td>
