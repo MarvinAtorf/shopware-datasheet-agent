@@ -1,17 +1,27 @@
-# Anthropic API prices in USD per 1M tokens, maintained by hand.
+# Model prices per 1M tokens, maintained by hand.
 # Update source_url and retrieved whenever the values change.
 # The eval runner copies this file into evals/results/<run-id>/ as the
-# price snapshot for that run.
+# price snapshot for that run. It does not modify this file.
 #
-# Thinking tokens are part of usage.output_tokens and are billed at the
+# Thinking tokens are part of output tokens and are billed at the
 # output rate. They are not added a second time.
 # Tiers: the first tier whose max_input_tokens is >= the request's input
 # tokens applies; null means no upper limit. The whole request pays the
 # rate of its tier.
+#
+# cost_usd for a EUR model is the tier cost times fx.eur_usd.
+# Models under `models` inherit the top-level USD provenance.
+# The melious block has its own source, date, and currency.
 
 source_url: https://platform.claude.com/docs/en/about-claude/pricing
 retrieved: 2026-12-01
 currency: USD
+
+fx:
+  eur_usd: "1.0907"
+  source: ECB euro reference rate
+  source_url: https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/eurofxref-graph-usd.en.html
+  retrieved: 2026-12-02
 
 models:
   claude-sonnet-5-5:
@@ -28,3 +38,24 @@ models:
       - max_input_tokens: null
         input: 0.50
         output: 2.50
+
+melious:
+  source_url: https://api.melious.ai/v1/models?include_meta=true
+  retrieved: 2026-12-02
+  currency: EUR
+  models:
+    gemma-4-31b:
+      tiers:
+        - max_input_tokens: null
+          input: 0.10
+          output: 0.30
+    deepseek-v4-flash-0731:
+      tiers:
+        - max_input_tokens: null
+          input: 0.10
+          output: 0.25
+    mistral-small-4-119b-instruct:
+      tiers:
+        - max_input_tokens: null
+          input: 0.20
+          output: 0.70

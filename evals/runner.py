@@ -3,8 +3,10 @@
 import argparse
 import json
 import os
+import shutil
 import sys
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -15,21 +17,36 @@ from core.models import build_extraction_model
 from core.schema import SchemaError, load_category_schema
 from evals.arms import ARMS, Arm
 from evals.gold import GoldDocument, GoldError, load_fewshot, load_gold
-from evals.pricing import PriceList, PricingError, call_cost, prepare_prices
+from evals.pricing import PriceList, PricingError, call_cost, native_cost, prepare_prices
 from evals.records import StoredRun
 from evals.report import image_link, render_report, write_plots, write_review
 from evals.score import evidence_issues, field_names, judgements_for, run_points_for, summarize
 from extraction.anthropic import AnthropicClient, ExtractionError
+from extraction.openai_compat import DEFAULT_BASE_URL, OpenAICompatClient
 from extraction.result import ExtractionResult, ExtractionUsage
 from ingest.pdf import IngestError, extract_text
 
 _DRY_OUTPUT_TOKENS = 800
 _DRY_THINKING_TOKENS = 500
-_DRY_LATENCY = {"sonnet": 1.0, "haiku": 0.35, "haiku-fewshot": 0.45}
+_DRY_LATENCY = {
+    "sonnet": 1.0,
+    "haiku": 0.35,
+    "haiku-fewshot": 0.45,
+    "gemma-4-31b": 0.55,
+    "deepseek-v4-flash": 0.5,
+    "mistral-small-4": 0.7,
+}
 
 
 class EvalError(RuntimeError):
     """Raised when the eval cannot run."""
+
+
+@dataclass(frozen=True)
+class EvalOutput:
+    report: Path
+    missing: tuple[tuple[str, int, int], ...]
+    stopped_for_quota: bool
 
 
 class Layout:
@@ -58,16 +75,20 @@ def run_evaluation(
     runs: int = 3,
     client_factory: Callable[[str], Any] | None = None,
     rescore: bool = False,
-) -> Path:
-    """Score the category and return the report path.
+    extend: str | None = None,
+) -> EvalOutput:
+    """Score the category and return the report path and any missing cells.
 
     A dry run writes only under evals/results/<run-id>/.
     Rescore rebuilds the report from results already stored for run_id.
+    Extend copies results.jsonl from another run, then fills only the holes.
     """
     if runs < 1:
         raise EvalError("--runs must be at least 1.")
     if rescore and dry_run:
         raise EvalError("--rescore cannot be combined with --dry-run.")
+    if rescore and extend:
+        raise EvalError("--extend cannot be combined with --rescore.")
     _check_run_id(run_id)
     root = root.resolve()
     try:
@@ -85,6 +106,7 @@ def run_evaluation(
     fewshot = load_fewshot(fewshot_files[0], schema)
     gold = load_gold(root / "evals" / category / "gold", schema, fewshot.document)
     layout = _layout(root, category, run_id, dry_run)
+    _extend_results(root, layout.run_dir, extend, run_id)
     prices = prepare_prices(
         root / "evals" / "pricing.yaml",
         layout.run_dir,
@@ -103,6 +125,7 @@ def run_evaluation(
             f"Results for {run_id} are incomplete: "
             f"missing {arm.name} {document.document} run {run}."
         )
+    stopped = False
     if pending:
         if dry_run:
             _fill_dry_run(
@@ -113,7 +136,7 @@ def run_evaluation(
                 root / "evals" / category / "pdfs",
             )
         else:
-            _fill_live(
+            stopped = _fill_live(
                 pending,
                 stored,
                 layout.run_dir / "results.jsonl",
@@ -125,6 +148,7 @@ def run_evaluation(
                 client_factory,
             )
     records = _ordered_records(scored, stored, runs)
+    coverage = _coverage(scored, stored, runs)
     pdf_dir = root / "evals" / category / "pdfs"
     cache: dict[str, str] = {}
     sources = {
@@ -141,8 +165,14 @@ def run_evaluation(
         sources=sources,
         dry_run=dry_run,
         preliminary=any(not document.reviewed for document in scored),
+        coverage=coverage,
     )
-    return layout.report_md
+    missing = tuple(
+        (name, have, expected)
+        for name, (have, expected) in coverage.items()
+        if have < expected
+    )
+    return EvalOutput(layout.report_md, missing, stopped)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -153,6 +183,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--run-id", default=None)
     parser.add_argument("--rescore", default=None, metavar="RUN_ID")
     parser.add_argument("--runs", type=int, default=3)
+    parser.add_argument("--extend", default=None, metavar="RUN_ID")
     parser.add_argument("--root", type=Path, default=None)
     args = parser.parse_args(argv)
     root = args.root or Path(__file__).resolve().parents[1]
@@ -161,7 +192,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     run_id = args.rescore or args.run_id or datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     try:
-        report = run_evaluation(
+        output = run_evaluation(
             root=root,
             category=args.category,
             run_id=run_id,
@@ -169,6 +200,7 @@ def main(argv: list[str] | None = None) -> int:
             dry_run=args.dry_run,
             runs=args.runs,
             rescore=args.rescore is not None,
+            extend=args.extend,
         )
     except (EvalError, GoldError, PricingError) as exc:
         print(str(exc), file=sys.stderr)
@@ -178,8 +210,14 @@ def main(argv: list[str] | None = None) -> int:
             raise
         print(str(exc), file=sys.stderr)
         return 1
-    print(report)
-    return 0
+    print(output.report)
+    if output.stopped_for_quota:
+        print("Melious calls stopped: quota.", file=sys.stderr)
+    for arm, have, expected in output.missing:
+        count = expected - have
+        noun = "cell" if count == 1 else "cells"
+        print(f"{arm}: {count} {noun} missing ({have}/{expected})", file=sys.stderr)
+    return 1 if output.missing else 0
 
 
 def _layout(root: Path, category: str, run_id: str, dry_run: bool) -> Layout:
@@ -207,11 +245,11 @@ def _pending(
     runs: int,
 ) -> list[tuple[Arm, GoldDocument, int]]:
     pending: list[tuple[Arm, GoldDocument, int]] = []
-    for arm in ARMS:
-        for document in scored:
-            for run in range(1, runs + 1):
+    for run in range(1, runs + 1):
+        for arm in ARMS:
+            for document in scored:
                 prior = stored.get((arm.name, document.document, run))
-                if prior is not None and (prior.ok or prior.error_kind == "model"):
+                if _cell_done(prior):
                     continue
                 pending.append((arm, document, run))
     return pending
@@ -242,12 +280,18 @@ def _fill_live(
     fewshot_document: str,
     fewshot_output: dict[str, Any],
     client_factory: Callable[[str], Any] | None,
-) -> None:
+) -> bool:
+    if client_factory is None and any(arm.provider == "melious" for arm, _, _ in pending):
+        if not os.environ.get("MELIOUS_API_KEY", "").strip():
+            raise EvalError("MELIOUS_API_KEY is not set.")
     model_cls = build_extraction_model(schema)
     texts: dict[str, str] = {}
     clients: dict[str, Any] = {}
+    stopped = False
     try:
         for arm, document, run in pending:
+            if arm.provider == "melious" and stopped:
+                continue
             text = _pdf_text(pdf_dir, document.document, texts)
             example = None
             if arm.fewshot:
@@ -255,18 +299,24 @@ def _fill_live(
                     _pdf_text(pdf_dir, fewshot_document, texts),
                     fewshot_output,
                 )
-            client = _client_for(clients, arm.model, client_factory)
-            record = _live_record(
-                arm,
-                document.document,
-                run,
-                client,
-                schema,
-                text,
-                model_cls,
-                example,
-                prices,
-            )
+            client = _client_for(clients, arm, client_factory)
+            try:
+                record = _live_record(
+                    arm,
+                    document.document,
+                    run,
+                    client,
+                    schema,
+                    text,
+                    model_cls,
+                    example,
+                    prices,
+                )
+            except ExtractionError as exc:
+                if exc.kind != "quota":
+                    raise
+                stopped = True
+                continue
             stored[(arm.name, document.document, run)] = record
             _append_result(jsonl_path, record)
     finally:
@@ -274,6 +324,7 @@ def _fill_live(
             close = getattr(client, "close", None)
             if close is not None:
                 close()
+    return stopped
 
 
 def _live_record(
@@ -322,6 +373,7 @@ def _success_record(
         thinking_tokens=usage.thinking_tokens,
         latency_seconds=usage.duration_seconds,
         cost_usd=_cost(prices, arm.model, usage),
+        billed_eur=_billed_text(usage.billed_eur),
     )
 
 
@@ -348,6 +400,7 @@ def _failed_record(
         thinking_tokens=None if usage is None else usage.thinking_tokens,
         latency_seconds=exc.latency_seconds,
         cost_usd=None if usage is None else _cost(prices, arm.model, usage),
+        billed_eur=None if usage is None else _billed_text(usage.billed_eur),
     )
 
 
@@ -371,9 +424,10 @@ def _synthetic_record(
         model=arm.model,
         input_tokens=input_tokens,
         output_tokens=_DRY_OUTPUT_TOKENS,
-        duration_seconds=(0.4 * _DRY_LATENCY[arm.name]) + (characters / 50_000),
+        duration_seconds=(0.4 * _DRY_LATENCY.get(arm.name, 0.5)) + (characters / 50_000),
         thinking_tokens=_DRY_THINKING_TOKENS,
     )
+    native = native_cost(prices, arm.model, usage.input_tokens, usage.output_tokens)
     return StoredRun(
         arm=arm.name,
         model=arm.model,
@@ -389,7 +443,14 @@ def _synthetic_record(
         thinking_tokens=usage.thinking_tokens,
         latency_seconds=usage.duration_seconds,
         cost_usd=_cost(prices, arm.model, usage),
+        billed_eur=format(native, "f") if arm.provider == "melious" else None,
     )
+
+
+def _billed_text(amount: Any) -> str | None:
+    if amount is None:
+        return None
+    return format(amount, "f")
 
 
 def _cost(prices: PriceList, model_id: str, usage: ExtractionUsage) -> float:
@@ -408,8 +469,16 @@ def _write_outputs(
     sources: dict[str, str],
     dry_run: bool,
     preliminary: bool,
+    coverage: dict[str, tuple[int, int]],
 ) -> None:
     names = [arm.name for arm in ARMS]
+    providers = {arm.name: arm.provider for arm in ARMS}
+    melious = [(arm.name, arm.model) for arm in ARMS if arm.provider == "melious"]
+    complete = {
+        name
+        for name, (have, expected) in coverage.items()
+        if expected > 0 and have >= expected
+    }
     stats = summarize(names, scored, records, schema, sources)
     issues = evidence_issues(names, scored, records, schema, sources)
     points = run_points_for(scored, records, schema)
@@ -421,6 +490,9 @@ def _write_outputs(
         prices.currency,
         dry_run=dry_run,
         preliminary=preliminary,
+        providers=providers,
+        coverage=coverage,
+        complete=complete,
     )
     scored_names = {document.document for document in scored}
     failures = [
@@ -428,7 +500,7 @@ def _write_outputs(
         for record in records
         if record.error_kind == "api" and record.document in scored_names
     ]
-    winner = _winner(stats, allow=not dry_run and not unreviewed)
+    winner = _winner(stats, allow=not dry_run and not unreviewed, complete=complete)
     if unreviewed:
         count = len(unreviewed)
         if count == 1:
@@ -437,6 +509,8 @@ def _write_outputs(
             reason = f"{count} gold files are not reviewed"
     elif dry_run:
         reason = "dry run"
+    elif not complete:
+        reason = "every arm is incomplete"
     else:
         reason = "no scored fields"
     text = render_report(
@@ -454,16 +528,21 @@ def _write_outputs(
         unsupported=issues.unsupported,
         pareto_image=image_link(layout.report_md, layout.pareto_png),
         runs_image=image_link(layout.report_md, layout.runs_png),
+        melious_arms=melious,
+        coverage=coverage,
+        records=records,
     )
     layout.report_md.parent.mkdir(parents=True, exist_ok=True)
     layout.report_md.write_text(text, encoding="utf-8")
     write_review(layout.review_csv, _disagreements(schema, scored, records, names))
 
 
-def _winner(stats: list[Any], *, allow: bool) -> str | None:
+def _winner(stats: list[Any], *, allow: bool, complete: set[str] | None = None) -> str | None:
     if not allow:
         return None
     candidates = [stat for stat in stats if stat.accuracy is not None]
+    if complete is not None:
+        candidates = [stat for stat in candidates if stat.arm in complete]
     if not candidates:
         return None
 
@@ -516,26 +595,70 @@ def _ordered_records(
         for document in scored:
             for run in range(1, runs + 1):
                 key = (arm.name, document.document, run)
-                if key not in stored:
-                    raise EvalError(f"Missing result for {arm.name} {document.document} run {run}.")
-                records.append(stored[key])
+                if key in stored:
+                    records.append(stored[key])
     return records
+
+
+def _coverage(
+    scored: list[GoldDocument],
+    stored: dict[tuple[str, str, int], StoredRun],
+    runs: int,
+) -> dict[str, tuple[int, int]]:
+    expected = len(scored) * runs
+    coverage: dict[str, tuple[int, int]] = {}
+    for arm in ARMS:
+        have = 0
+        for document in scored:
+            for run in range(1, runs + 1):
+                if _cell_done(stored.get((arm.name, document.document, run))):
+                    have += 1
+        coverage[arm.name] = (have, expected)
+    return coverage
+
+
+def _cell_done(prior: StoredRun | None) -> bool:
+    return prior is not None and (prior.ok or prior.error_kind == "model")
+
+
+def _extend_results(root: Path, run_dir: Path, extend: str | None, run_id: str) -> None:
+    if extend is None:
+        return
+    if extend == run_id:
+        raise EvalError("--extend must write a new run.")
+    _check_run_id(extend)
+    source = root / "evals" / "results" / extend / "results.jsonl"
+    if not source.is_file():
+        raise EvalError(f"No results to extend in {source.parent}.")
+    dest = run_dir / "results.jsonl"
+    if dest.exists():
+        return
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(source, dest)
 
 
 def _client_for(
     clients: dict[str, Any],
-    model: str,
+    arm: Arm,
     client_factory: Callable[[str], Any] | None,
 ) -> Any:
-    if model not in clients:
+    if arm.model not in clients:
         if client_factory is not None:
-            clients[model] = client_factory(model)
-        else:
+            clients[arm.model] = client_factory(arm.model)
+        elif arm.provider == "anthropic":
             api_key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
             if not api_key:
                 raise EvalError("ANTHROPIC_API_KEY is not set.")
-            clients[model] = AnthropicClient(api_key, model=model)
-    return clients[model]
+            clients[arm.model] = AnthropicClient(api_key, model=arm.model)
+        elif arm.provider == "melious":
+            api_key = os.environ.get("MELIOUS_API_KEY", "").strip()
+            if not api_key:
+                raise EvalError("MELIOUS_API_KEY is not set.")
+            base_url = os.environ.get("MELIOUS_BASE_URL", "").strip() or DEFAULT_BASE_URL
+            clients[arm.model] = OpenAICompatClient(api_key, model=arm.model, base_url=base_url)
+        else:
+            raise EvalError(f"Unknown provider {arm.provider!r}.")
+    return clients[arm.model]
 
 
 def _pdf_text(pdf_dir: Path, document: str, cache: dict[str, str]) -> str:

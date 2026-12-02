@@ -1,6 +1,7 @@
 """One stored extraction attempt."""
 
 from dataclasses import asdict, dataclass
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 
@@ -20,6 +21,7 @@ class StoredRun:
     thinking_tokens: int | None
     latency_seconds: float | None
     cost_usd: float | None
+    billed_eur: str | None = None
 
     def to_json(self) -> dict[str, Any]:
         return asdict(self)
@@ -48,6 +50,7 @@ class StoredRun:
             thinking_tokens=_optional_int(row["thinking_tokens"]),
             latency_seconds=_optional_float(row["latency_seconds"]),
             cost_usd=_optional_float(row["cost_usd"]),
+            billed_eur=_optional_billed(row.get("billed_eur")),
         )
 
 
@@ -83,3 +86,16 @@ def _optional_float(value: Any) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValueError(f"Result number {value!r} is not numeric.")
     return float(value)
+
+
+def _optional_billed(value: Any) -> str | None:
+    """Keep the provider's decimal string. Older results omit the key."""
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"Result billed_eur {value!r} is not a decimal string.")
+    try:
+        Decimal(value)
+    except InvalidOperation as exc:
+        raise ValueError(f"Result billed_eur {value!r} is not a decimal string.") from exc
+    return value

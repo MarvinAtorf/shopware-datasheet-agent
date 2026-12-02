@@ -5,8 +5,10 @@ import json
 import os
 from pathlib import Path
 
+from decimal import Decimal
+
 from evals.pareto import ParetoPoint, pareto_front
-from evals.pricing import PriceList, Tier
+from evals.pricing import PriceList, Tier, native_cost
 from evals.records import StoredRun
 from evals.score import ArmStats, Hallucination, RunPoint, pareto_points
 
@@ -41,6 +43,9 @@ def render_report(
     unsupported: list[Hallucination],
     pareto_image: str | None,
     runs_image: str | None,
+    melious_arms: list[tuple[str, str]] | None = None,
+    coverage: dict[str, tuple[int, int]] | None = None,
+    records: list[StoredRun] | None = None,
 ) -> str:
     """Return the markdown report. The first line is the gold provenance."""
     lines = [PROVENANCE, ""]
@@ -59,26 +64,41 @@ def render_report(
                 "",
             ]
         )
+    if melious_arms:
+        lines.extend(_melious_section(melious_arms))
     lines.append("## Unreviewed gold")
     if unreviewed_names:
         lines.extend(f"- {name}" for name in unreviewed_names)
     else:
         lines.append("None.")
     lines.extend(
-        ["", "## Gates", "", _gate_table(stats, prices.currency), "", "## Field accuracy", ""]
+        ["", "## Gates", "", _gate_table(stats, prices.currency, coverage), ""]
     )
-    lines.append(_field_table(stats, field_names))
+    if _any_incomplete(coverage):
+        lines.extend(
+            [
+                "An incomplete arm is scored only on the cells it has and cannot win.",
+                "",
+            ]
+        )
+    lines.extend(["## Field accuracy", ""])
+    lines.append(_field_table(stats, field_names, coverage))
     lines.extend(["", "## Hallucinations", ""])
     lines.extend(_value_lines(hallucinations))
     lines.extend(["", "## Unsupported evidence", ""])
     lines.extend(_value_lines(unsupported))
-    lines.extend(["", "## Pareto", "", _pareto_table(stats, prices.currency)])
+    lines.extend(["", "## Pareto", "", _pareto_table(stats, prices.currency, coverage)])
     if pareto_image is not None:
         lines.extend(["", f"![Pareto]({pareto_image})"])
     if runs_image is not None:
         lines.extend(["", f"![Document runs]({runs_image})"])
+    if melious_arms:
+        lines.extend(["", "## Billed vs computed", ""])
+        lines.extend(
+            _billed_lines(records or [], prices, melious_arms, coverage)
+        )
     lines.extend(["", "## Price source", ""])
-    lines.extend(_price_lines(stats, prices, arm_models))
+    lines.extend(_price_lines(stats, prices, arm_models, coverage))
     lines.extend(["", "## API failures", ""])
     if api_failures:
         lines.append("| arm | document | run | error |")
@@ -108,6 +128,9 @@ def write_plots(
     *,
     dry_run: bool,
     preliminary: bool,
+    providers: dict[str, str] | None = None,
+    coverage: dict[str, tuple[int, int]] | None = None,
+    complete: set[str] | None = None,
 ) -> list[ParetoPoint]:
     """Write both PNGs. Returns the Pareto front that was drawn."""
     import matplotlib
@@ -115,28 +138,14 @@ def write_plots(
     matplotlib.use("Agg", force=True)
 
     points = pareto_points(stats)
-    front = pareto_front(points)
+    eligible = points if complete is None else [point for point in points if point.arm in complete]
+    front = pareto_front(eligible)
     if any(point.cost_p50 <= 0 for point in points):
         raise ValueError("Pareto cost must be positive for a log scale.")
     pareto_path.parent.mkdir(parents=True, exist_ok=True)
     figure, axis = _new_figure()
     if points:
-        costs = [point.cost_p50 for point in points]
-        accuracy = [point.accuracy for point in points]
-        high: list[float] = []
-        for point in points:
-            p95 = next(stat.cost_p95 for stat in stats if stat.arm == point.arm)
-            high.append(0.0 if p95 is None else max(p95 - point.cost_p50, 0.0))
-        axis.errorbar(
-            costs,
-            accuracy,
-            xerr=[[0.0] * len(points), high],
-            fmt="o",
-            color="C0",
-            ecolor="0.4",
-            capsize=3,
-            linestyle="none",
-        )
+        _draw_pareto(axis, points, stats, providers)
         ranked = {
             point.arm: rank
             for rank, point in enumerate(sorted(points, key=lambda item: item.accuracy))
@@ -145,7 +154,7 @@ def write_plots(
             rank = ranked[point.arm]
             offset = (6, -12) if rank == 0 else (6, 6 + (rank - 1) * 11)
             axis.annotate(
-                point.arm,
+                _arm_label(point.arm, coverage),
                 (point.cost_p50, point.accuracy),
                 textcoords="offset points",
                 xytext=offset,
@@ -180,8 +189,9 @@ def write_plots(
         axis.scatter(
             [point.latency_seconds for point in subset],
             [point.accuracy for point in subset],
-            label=arm,
+            label=_arm_label(arm, coverage),
             color=f"C{index}",
+            marker=_marker(None if providers is None else providers.get(arm)),
         )
     axis.set_xlabel("Latency (s)")
     axis.set_ylabel("Field accuracy vs. gold")
@@ -216,7 +226,11 @@ def image_link(report_path: Path, image_path: Path) -> str:
     return Path(os.path.relpath(image_path, report_path.parent)).as_posix()
 
 
-def _gate_table(stats: list[ArmStats], currency: str) -> str:
+def _gate_table(
+    stats: list[ArmStats],
+    currency: str,
+    coverage: dict[str, tuple[int, int]] | None = None,
+) -> str:
     baseline = next((stat for stat in stats if stat.arm == "sonnet"), None)
     header = (
         "| arm | parse rate | field accuracy | hallucination rate | "
@@ -231,7 +245,7 @@ def _gate_table(stats: list[ArmStats], currency: str) -> str:
             "| "
             + " | ".join(
                 [
-                    stat.arm,
+                    _arm_label(stat.arm, coverage),
                     _fmt_ratio(stat.parse_rate),
                     _fmt_ratio(stat.accuracy),
                     _fmt_ratio(stat.hallucination_rate),
@@ -255,8 +269,12 @@ def _gate_table(stats: list[ArmStats], currency: str) -> str:
     return "\n".join(rows)
 
 
-def _field_table(stats: list[ArmStats], names: list[str]) -> str:
-    header = "| field | " + " | ".join(stat.arm for stat in stats) + " |"
+def _field_table(
+    stats: list[ArmStats],
+    names: list[str],
+    coverage: dict[str, tuple[int, int]] | None = None,
+) -> str:
+    header = "| field | " + " | ".join(_arm_label(stat.arm, coverage) for stat in stats) + " |"
     rule = "| --- | " + " | ".join("---" for _ in stats) + " |"
     rows = [header, rule]
     for name in names:
@@ -280,8 +298,19 @@ def _value_lines(found: list[Hallucination]) -> list[str]:
     return rows
 
 
-def _pareto_table(stats: list[ArmStats], currency: str) -> str:
-    front = {point.arm for point in pareto_front(pareto_points(stats))}
+def _pareto_table(
+    stats: list[ArmStats],
+    currency: str,
+    coverage: dict[str, tuple[int, int]] | None = None,
+) -> str:
+    points = pareto_points(stats)
+    if coverage is not None:
+        points = [
+            point
+            for point in points
+            if coverage.get(point.arm, (0, 0))[0] >= coverage.get(point.arm, (0, 0))[1]
+        ]
+    front = {point.arm for point in pareto_front(points)}
     header = (
         "| arm | field accuracy | "
         f"cost p50 ({currency}) | cost p95 ({currency}) | "
@@ -294,7 +323,7 @@ def _pareto_table(stats: list[ArmStats], currency: str) -> str:
             "| "
             + " | ".join(
                 [
-                    stat.arm,
+                    _arm_label(stat.arm, coverage),
                     _fmt_ratio(stat.accuracy),
                     _fmt_number(stat.cost_p50),
                     _fmt_number(stat.cost_p95),
@@ -312,17 +341,23 @@ def _price_lines(
     stats: list[ArmStats],
     prices: PriceList,
     arm_models: dict[str, str],
+    coverage: dict[str, tuple[int, int]] | None = None,
 ) -> list[str]:
     lines: list[str] = []
     for stat in stats:
         model_id = arm_models[stat.arm]
         model = prices.models[model_id]
         lines.append(
-            f"- {stat.arm} ({model_id}), retrieved {prices.retrieved}, "
-            f"currency {prices.currency}, source {prices.source_url}"
+            f"- {_arm_label(stat.arm, coverage)} ({model_id}), retrieved {model.retrieved}, "
+            f"currency {model.currency}, source {model.source_url}"
         )
         for tier in model.tiers:
-            lines.append(f"  - {_tier_text(tier, prices.currency)}")
+            lines.append(f"  - {_tier_text(tier, model.currency)}")
+        if model.currency == "EUR" and prices.fx is not None:
+            lines.append(
+                f"  - converted to USD at {prices.fx.eur_usd} USD per EUR "
+                f"({prices.fx.source}, retrieved {prices.fx.retrieved}, {prices.fx.source_url})"
+            )
     return lines
 
 
@@ -335,6 +370,137 @@ def _tier_text(tier: Tier, currency: str) -> str:
         f"{limit}: input {tier.input_per_mtok} {currency} / 1M tokens, "
         f"output {tier.output_per_mtok} {currency} / 1M tokens"
     )
+
+
+def _arm_label(arm: str, coverage: dict[str, tuple[int, int]] | None) -> str:
+    if coverage is None or arm not in coverage:
+        return arm
+    have, expected = coverage[arm]
+    if have < expected:
+        return f"{arm} incomplete ({have}/{expected})"
+    return arm
+
+
+def _any_incomplete(coverage: dict[str, tuple[int, int]] | None) -> bool:
+    if coverage is None:
+        return False
+    return any(have < expected for have, expected in coverage.values())
+
+
+def _marker(provider: str | None) -> str:
+    if provider == "melious":
+        return "s"
+    return "o"
+
+
+def _melious_section(arms: list[tuple[str, str]]) -> list[str]:
+    named = [f"{name} ({model})" for name, model in arms]
+    if len(named) == 1:
+        joined = named[0]
+    else:
+        joined = ", ".join(named[:-1]) + ", and " + named[-1]
+    return [
+        "## Open-weight models via Melious",
+        "",
+        f"{joined} are open-weight models served by Melious in the EU. "
+        "Each arm uses the base prompt, no few-shot example, and reasoning_effort low.",
+        "",
+    ]
+
+
+def _billed_lines(
+    records: list[StoredRun],
+    prices: PriceList,
+    melious_arms: list[tuple[str, str]],
+    coverage: dict[str, tuple[int, int]] | None,
+) -> list[str]:
+    lines = [
+        "Credits are the EUR equivalent reported by Melious, including when "
+        "the request was paid in energy. Computed EUR is the tier price for the same calls.",
+        "",
+        "| arm | billed calls | billed EUR | computed EUR | billed − computed |",
+        "| --- | --- | --- | --- | --- |",
+    ]
+    notes: list[str] = []
+    for name, model_id in melious_arms:
+        billed_sum = Decimal(0)
+        computed_sum = Decimal(0)
+        billed_calls = 0
+        unbilled = 0
+        for record in records:
+            if record.arm != name or not record.ok:
+                continue
+            if (
+                record.billed_eur is None
+                or record.input_tokens is None
+                or record.output_tokens is None
+            ):
+                unbilled += 1
+                continue
+            billed_calls += 1
+            billed_sum += Decimal(record.billed_eur)
+            computed_sum += native_cost(
+                prices,
+                model_id,
+                record.input_tokens,
+                record.output_tokens,
+            )
+        label = _arm_label(name, coverage)
+        lines.append(
+            "| "
+            + " | ".join(
+                [
+                    label,
+                    str(billed_calls),
+                    _fmt_eur(billed_sum),
+                    _fmt_eur(computed_sum),
+                    _fmt_eur(billed_sum - computed_sum),
+                ]
+            )
+            + " |"
+        )
+        if unbilled:
+            notes.append(f"{label}: {unbilled} calls without billing_cost.")
+    lines.extend(notes)
+    return lines
+
+
+def _fmt_eur(value: Decimal) -> str:
+    return f"{value:.6f}"
+
+
+def _draw_pareto(axis, points: list[ParetoPoint], stats: list[ArmStats], providers) -> None:
+    if providers is None:
+        groups = [(points, "o", None)]
+    else:
+        groups = [
+            ([point for point in points if providers.get(point.arm) != "melious"], "o", "Claude"),
+            ([point for point in points if providers.get(point.arm) == "melious"], "s", "Melious"),
+        ]
+    drawn = 0
+    for subset, marker, label in groups:
+        if not subset:
+            continue
+        costs = [point.cost_p50 for point in subset]
+        accuracy = [point.accuracy for point in subset]
+        high: list[float] = []
+        for point in subset:
+            p95 = next(stat.cost_p95 for stat in stats if stat.arm == point.arm)
+            high.append(0.0 if p95 is None else max(p95 - point.cost_p50, 0.0))
+        kwargs = {
+            "xerr": [[0.0] * len(subset), high],
+            "fmt": marker,
+            "color": "C0",
+            "ecolor": "0.4",
+            "capsize": 3,
+            "linestyle": "none",
+        }
+        if label is not None:
+            kwargs["label"] = label
+        axis.errorbar(costs, accuracy, **kwargs)
+        drawn += 1
+    if drawn > 1:
+        axis.legend()
 
 
 def _load_classifications(path: Path) -> dict[tuple[str, str, str, str], str]:
