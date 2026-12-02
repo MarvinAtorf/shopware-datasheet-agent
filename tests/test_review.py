@@ -437,6 +437,7 @@ def test_accept_reject_and_edit(tmp_path: Path) -> None:
         )
         assert edited.status_code == 200
         assert 'data-decision="edit"' in edited.text
+        assert 'aria-label="Save edit for weight_grams" aria-pressed="true">Save<' in edited.text
         assert json.loads(_decision(app, run_id, "weight_grams")["final_value"]) == 80
 
 

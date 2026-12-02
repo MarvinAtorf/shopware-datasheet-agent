@@ -35,7 +35,7 @@
       <input name="value" value="{{ row.edit_value }}" aria-label="{{ row.field_name }}">
       {% endif %}
       {% if row.unit %}<span class="unit">{{ row.unit }}</span>{% endif %}
-      <button type="submit" aria-pressed="{{ 'true' if row.decision == 'edit' else 'false' }}">Save edit</button>
+      <button type="submit" aria-label="Save edit for {{ row.field_name }}" aria-pressed="{{ 'true' if row.decision == 'edit' else 'false' }}">Save</button>
     </form>
   </td>
 </tr>
