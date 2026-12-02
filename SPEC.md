@@ -275,17 +275,20 @@ Modules:
   review file from `evals/results/<run-id>/` without calling a model.
   It fails when that directory has no results, when the matrix is
   incomplete, or when it is combined with `--dry-run`.
-  - `pareto.png`: one point per arm, one colour per arm. x = cost
-    per document p50 in USD on a log scale, with a bar from p50 to
-    p95. y = field accuracy vs. gold. Claude points are circles and
-    Melious points are squares. The legend names every arm. The
-    Pareto front uses complete arms only.
+  - `pareto.png`: one row per arm, cheapest cost p50 at the top.
+    x = cost per document in USD on a log scale. A dot marks p50
+    and a line runs to p95, in that arm's colour. Claude dots are
+    circles and Melious dots are squares. Field accuracy is printed
+    to the right of the row, and "Pareto" marks an arm on the front
+    of the complete arms. Arm colours follow the same order as
+    `runs.png`. There is no per-arm legend.
   - `runs.png`: latency per document call, one row per arm. x =
     latency in seconds on a log scale. Successful calls are dots
     and failed calls are x markers, in the same colours as
     `pareto.png`.
-- matplotlib is an `evals` dependency group, not a runtime
-  dependency of the review app
+- matplotlib draws the plots and seaborn sets the whitegrid style.
+  Both are an `evals` dependency group, not a runtime dependency
+  of the review app
 - A dry run (`--dry-run`) writes the report, both plots, and the
   review file only under `evals/results/<run-id>/`. It does not
   write `evals/report.md`, `evals/report/`, or the category

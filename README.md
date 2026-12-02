@@ -22,9 +22,9 @@ The current report is run `20261202T111732Z`: the v3 Claude rows plus three Meli
 | deepseek-v4-flash | Melious | 0.963 | 0.972 | 0.085 | 0.000866 | 9.3 |
 | mistral-small-4 | Melious | 0.926 | 0.912 | 0.072 | 0.002051 | 11.7 |
 
-![Cost vs. field accuracy per arm](evals/report/pareto.png)
+![Cost per document by arm](evals/report/pareto.png)
 
-Each point is one arm. The bar runs from cost p50 to cost p95, and the line is the Pareto front of the complete arms.
+Each row is one arm, cheapest at the top. The dot is cost p50 and the line runs to cost p95. The label is field accuracy, and Pareto marks an arm on the front.
 
 ![Latency per document call by arm](evals/report/runs.png)
 
