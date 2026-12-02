@@ -163,7 +163,8 @@ def write_plots(
         sns.set_theme(style="whitegrid")
         figure, axis = _new_figure()
         _draw_cost(axis, points, stats, providers, front)
-        axis.set_xscale("log")
+        if not points:
+            axis.set_xscale("log")
         axis.set_xlabel(f"Cost per document ({currency}, log scale)")
         axis.set_ylabel("")
         _save_plot(
@@ -524,8 +525,9 @@ def _draw_cost(axis, points: list[ParetoPoint], stats: list[ArmStats], providers
         axis.set_yticks(range(len(rows)))
         axis.set_yticklabels([row["arm"] for row in rows])
         axis.set_ylim(len(rows) - 0.5, -0.5)
-        axis.legend(
-            handles=[
+        _place_legend(
+            axis,
+            [
                 Line2D(
                     [0],
                     [0],
@@ -544,15 +546,18 @@ def _draw_cost(axis, points: list[ParetoPoint], stats: list[ArmStats], providers
                 ),
                 Line2D([0], [0], color="0.35", linewidth=1.6, label="line = p50 to p95"),
             ],
-            loc="upper right",
-            frameon=True,
-            fontsize=8,
-            facecolor=_PAPER,
-            edgecolor=_INK,
         )
+    xs = [row["cost"] for row in rows]
+    xs.extend(row["p95"] for row in rows if row["p95"] is not None and row["p95"] > 0)
+    if xs:
+        _set_log_ticks(axis, _COST_TICKS, _format_usd, xs)
 
 
 _LATENCY_JITTER = 0.18
+_COST_TICKS = (0.001, 0.002, 0.005, 0.01, 0.02, 0.05)
+_LATENCY_TICKS = (3, 5, 10, 30, 100, 300)
+_FAILED_MARKER_SIZE = 80
+_FAILED_MARKER_WIDTH = 2.0
 
 
 def _latency_points(
@@ -602,8 +607,9 @@ def _draw_latency(axis, stats: list[ArmStats], calls, run_points: list[RunPoint]
                 [item[2] for item in subset],
                 marker=marker,
                 color=color,
-                s=28,
-                zorder=3,
+                s=_FAILED_MARKER_SIZE if failed else 28,
+                linewidths=_FAILED_MARKER_WIDTH if failed else 0.8,
+                zorder=4 if failed else 3,
             )
             collection.set_gid(marker)
     if arms:
@@ -611,11 +617,17 @@ def _draw_latency(axis, stats: list[ArmStats], calls, run_points: list[RunPoint]
         axis.set_yticklabels(arms)
         axis.set_ylim(len(arms) - 0.5, -0.5)
     if plotted:
-        axis.set_xscale("log")
+        _set_log_ticks(
+            axis,
+            _LATENCY_TICKS,
+            _format_seconds,
+            [item[1] for item in plotted],
+        )
     axis.set_xlabel("Latency (s)")
     axis.set_ylabel("")
-    axis.legend(
-        handles=[
+    _place_legend(
+        axis,
+        [
             Line2D(
                 [0],
                 [0],
@@ -630,11 +642,44 @@ def _draw_latency(axis, stats: list[ArmStats], calls, run_points: list[RunPoint]
                 marker="x",
                 color=_INK,
                 linestyle="None",
+                markersize=8,
+                markeredgewidth=_FAILED_MARKER_WIDTH,
                 label="x = failed call",
             ),
         ],
-        loc="center left",
-        bbox_to_anchor=(1.02, 0.5),
+    )
+
+
+def _set_log_ticks(axis, ticks: tuple[float, ...], formatter, values: list[float]) -> None:
+    """Plain major ticks on a log axis, including the tick that brackets the data."""
+    from matplotlib.ticker import FixedLocator, FuncFormatter, NullLocator
+
+    axis.set_xscale("log")
+    axis.xaxis.set_major_locator(FixedLocator(ticks))
+    axis.xaxis.set_major_formatter(FuncFormatter(formatter))
+    axis.xaxis.set_minor_locator(NullLocator())
+    low = min(values)
+    high = max(values)
+    below = [tick for tick in ticks if tick <= low]
+    above = [tick for tick in ticks if tick >= high]
+    left = min(below[-1] if below else low, low)
+    right = max(above[0] if above else high, high)
+    axis.set_xlim(left / 1.2, right * 1.15)
+
+
+def _format_usd(value: float, _pos: float | None) -> str:
+    text = f"{value:.3f}".rstrip("0").rstrip(".")
+    return f"${text}"
+
+
+def _format_seconds(value: float, _pos: float | None) -> str:
+    return f"{value:.0f}"
+
+
+def _place_legend(axis, handles) -> None:
+    axis.legend(
+        handles=handles,
+        loc="upper right",
         frameon=True,
         fontsize=8,
         facecolor=_PAPER,

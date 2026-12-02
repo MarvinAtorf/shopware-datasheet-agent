@@ -702,6 +702,7 @@ def test_cost_plot_labels_each_row_and_latency_keeps_jitter(
 ) -> None:
     pytest.importorskip("matplotlib")
     import matplotlib.pyplot as plt
+    from matplotlib.ticker import FixedLocator
 
     sonnet = _stats("sonnet", 1.0, 0.02)
     sonnet.cost_p95 = 0.05
@@ -745,9 +746,18 @@ def test_cost_plot_labels_each_row_and_latency_keeps_jitter(
         axis = self.axes[0]
         legend = axis.get_legend()
         labels = [] if legend is None else [text.get_text() for text in legend.get_texts()]
+        locator = axis.xaxis.get_major_locator()
+        formatter = axis.xaxis.get_major_formatter()
+        xticks = []
+        if isinstance(locator, FixedLocator):
+            xticks = [formatter(float(value), index) for index, value in enumerate(locator.locs)]
         rows: dict[int, tuple[float, float, float]] = {}
+        failed_size: list[float] = []
+        failed_width: list[float] = []
         for coll in axis.collections:
             if coll.get_gid() == "x":
+                failed_size.append(float(coll.get_sizes()[0]))
+                failed_width.append(float(coll.get_linewidths()[0]))
                 continue
             offsets = coll.get_offsets()
             if offsets is None or len(offsets) == 0:
@@ -761,8 +771,12 @@ def test_cost_plot_labels_each_row_and_latency_keeps_jitter(
                 "texts": [text.get_text() for text in axis.texts],
                 "gids": [coll.get_gid() for coll in axis.collections],
                 "yticks": [tick.get_text() for tick in axis.get_yticklabels()],
+                "xticks": xticks,
+                "legend_loc": None if legend is None else legend._loc,
                 "rows": rows,
                 "lines": len(axis.lines),
+                "failed_size": failed_size,
+                "failed_width": failed_width,
             }
         )
         return original(self, *args, **kwargs)
@@ -787,13 +801,18 @@ def test_cost_plot_labels_each_row_and_latency_keeps_jitter(
     assert notes[0]["yticks"] == ["haiku", "haiku-fewshot", "sonnet"]
     assert notes[0]["texts"] == ["acc 0.900 Pareto", "acc 0.500", "acc 1.000 Pareto"]
     assert notes[0]["labels"] == ["o = Claude", "s = Melious", "line = p50 to p95"]
+    assert notes[0]["xticks"] == ["$0.001", "$0.002", "$0.005", "$0.01", "$0.02", "$0.05"]
+    assert notes[0]["legend_loc"] == notes[1]["legend_loc"] == 1  # upper right
     assert "o" in notes[0]["gids"]
     assert "s" in notes[0]["gids"]
     assert notes[0]["lines"] == 3
     assert notes[0]["rows"][0] == notes[1]["rows"][1]
     assert notes[0]["rows"][2] == notes[1]["rows"][0]
     assert notes[0]["rows"][0] != notes[0]["rows"][2]
+    assert notes[1]["xticks"] == ["3", "5", "10", "30", "100", "300"]
     assert "x" in notes[1]["gids"]
+    assert notes[1]["failed_size"] == [80]
+    assert notes[1]["failed_width"] == [2]
 
 
 def test_plots_have_an_opaque_white_background(tmp_path: Path) -> None:
