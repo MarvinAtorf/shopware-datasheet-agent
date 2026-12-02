@@ -115,7 +115,9 @@ None.
 | deepseek-v4-flash | 0.972 | 0.000866 | 0.002596 | 9.298812 | 20.891692 | yes |
 | mistral-small-4 | 0.912 | 0.002051 | 0.008277 | 11.732073 | 41.684777 | no |
 
-![Pareto](report/pareto.png)
+![Cost per document by arm](report/pareto.png)
+
+Each row is one arm, cheapest at the top. The dot is cost p50 and the line runs to cost p95. The label is field accuracy, and Pareto marks an arm on the front.
 
 ![Latency per document call by arm](report/runs.png)
 
