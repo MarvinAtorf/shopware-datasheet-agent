@@ -161,3 +161,74 @@ v3: the first hallucination rate mixed stitched quotes with invented
 values. It was split into unsupported evidence and hallucinations.
 Stitched fragments must lie within 300 characters. The same run was
 rescored without model calls.
+
+## M5.1
+
+Times are Europe/Berlin on 2026-12-02.
+
+- 11:51 — M5.1 requested (plan first).
+- 12:03 — plan approved with five changes, implementation started.
+- 12:15 — `uv run pytest`: 184 passed, 2 live tests deselected.
+  Commits `0c34ce6` and `ebcb3bb`.
+
+Three open-weight arms sit beside the Claude arms: `gemma-4-31b`,
+`deepseek-v4-flash`, and `mistral-small-4`. Melious is called with
+httpx, not the OpenAI SDK, so a billing refusal is not retried.
+`reasoning_effort` is low. None of the new arms uses the few-shot
+example. Prices are EUR and `cost_usd` multiplies by the ECB rate
+1.0907 USD per EUR, retrieved 2026-12-02.
+
+The runner finishes one run for every arm before the next run, and
+calls the Melious arms cheapest first. A quota response is not
+stored and stops later Melious cells. Claude cells in that run still
+execute. The report is written, incomplete arms are labelled, and
+the process exits 1. A context overflow is a model error for that
+cell only. Other 400, 401, 403, and 404 responses still abort
+before the report. `Retry-After` above 60 seconds is not slept.
+
+The review app still uses the Anthropic client. `evals/results/`
+stays gitignored.
+
+The live extend finished as run `20261202T111732Z`:
+
+```bash
+uv run --group evals --env-file .env python -m evals.runner --extend 20261201T151730Z
+```
+
+It reused the 81 v3 Claude rows and called the 81 Melious cells.
+The published report, both plots, and `evals/coffee_machine/review.csv`
+come from that run. The review file has 25 rows, all classified
+`regression`, all from the three failed calls. `results.jsonl` is
+not added.
+
+`gemma-4-31b` matches the Claude arms on field accuracy (1.000) at
+about Haiku's cost: p50 0.001071 USD, against Haiku's 0.001016.
+Latency is the gap. p50 is 48 s, p95 is 149 s, and the slowest call
+took 325 s. Haiku wins the tie on cost.
+
+`mistral-small-4` failed twice, on `jura_a9_a900` run 1 and
+`melitta_avanza_f270-100` run 1. `description` came back as a plain
+string instead of `{value, evidence}`. Melious does not enforce a
+strict tool schema the way Claude does, so that cell is a model
+error. Field accuracy is 0.912.
+
+`deepseek-v4-flash` hit `max_tokens` once, on `bosch_tie20301` run 2.
+That completion was 8192 reasoning tokens and no tool call.
+Otherwise it is the cheapest arm (cost p50 0.000866 USD) and it is
+on the Pareto front. Field accuracy is 0.972.
+
+Unsupported evidence is 0.085 on DeepSeek and 0.072 on Mistral.
+Gemma is 0.015, next to Sonnet's 0.011. Hallucinations are zero on
+every arm.
+
+Billed EUR and the computed tier price differ by at most a few
+tenths of a cent. The billed-vs-computed table sums to 0.147 EUR.
+The three failed calls were billed as well, so the gateway total is
+0.156 EUR.
+
+Open point: `bosch_tie20301` prints `378x247x420 mm` with no axis
+order. Gold assumes height × width × depth, so width 247 and height
+378, and both fields are uncertain. Sonnet read width 378 / height
+247 in two of three runs. Mistral read that pair on every run, and
+DeepSeek read it on run 1. Re-check the PDF before treating the
+assumption as settled.

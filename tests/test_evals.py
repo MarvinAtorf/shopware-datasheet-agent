@@ -10,6 +10,7 @@ import respx
 
 from core.models import build_extraction_model
 from core.schema import load_category_schema
+from evals.arms import Arm
 from evals.gold import (
     DRAFT_LABEL,
     REVIEWED_LABEL,
@@ -20,10 +21,10 @@ from evals.gold import (
     load_gold,
 )
 from evals.pareto import ParetoPoint, pareto_front
-from evals.pricing import PricingError, call_cost, load_prices, select_tier
+from evals.pricing import PricingError, call_cost, load_prices, native_cost, select_tier
 from evals.records import StoredRun
-from evals.report import render_report, write_plots, write_review
-from evals.runner import EvalError, _winner, main, run_evaluation
+from evals.report import _marker, render_report, write_plots, write_review
+from evals.runner import EvalError, EvalOutput, _winner, main, run_evaluation
 from evals.score import ArmStats, evidence_issues, judgements_for, summarize, values_match
 from extraction.anthropic import API_URL, AnthropicClient, ExtractionError
 from extraction.prompt import build_prompt
@@ -59,7 +60,56 @@ models:
       - max_input_tokens: null
         input: 0.50
         output: 2.50
+  gemma-4-31b:
+    tiers:
+      - max_input_tokens: null
+        input: 0.10
+        output: 0.30
+  deepseek-v4-flash-0731:
+    tiers:
+      - max_input_tokens: null
+        input: 0.10
+        output: 0.25
+  mistral-small-4-119b-instruct:
+    tiers:
+      - max_input_tokens: null
+        input: 0.20
+        output: 0.70
 """
+
+EUR_PRICES = """
+source_url: https://example.test/pricing
+retrieved: 2026-12-01
+currency: USD
+fx:
+  eur_usd: "1.0907"
+  source: ECB euro reference rate
+  source_url: https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/eurofxref-graph-usd.en.html
+  retrieved: 2026-12-02
+melious:
+  source_url: https://api.melious.ai/v1/models?include_meta=true
+  retrieved: 2026-12-02
+  currency: EUR
+  models:
+    gemma-4-31b:
+      tiers:
+        - max_input_tokens: null
+          input: 0.10
+          output: 0.30
+models:
+  claude-sonnet-5-5:
+    tiers:
+      - max_input_tokens: null
+        input: 2
+        output: 10
+"""
+
+_ORDER_ARMS = (
+    Arm("sonnet", "claude-sonnet-5-5", False, "anthropic"),
+    Arm("gemma-4-31b", "gemma-4-31b", False, "melious"),
+    Arm("deepseek-v4-flash", "deepseek-v4-flash-0731", False, "melious"),
+    Arm("mistral-small-4", "mistral-small-4-119b-instruct", False, "melious"),
+)
 
 SCHEMA = {
     "category": "widget",
@@ -122,7 +172,7 @@ def test_unreviewed_gold_is_listed_and_scored_only_when_requested(tmp_path: Path
             include_unreviewed=False,
             dry_run=True,
             client_factory=_forbid_client,
-        )
+        ).report
     )
 
     assert "widget.json" in report
@@ -132,7 +182,7 @@ def test_unreviewed_gold_is_listed_and_scored_only_when_requested(tmp_path: Path
     assert "latency p50 (s)" in report
     assert "latency p95 (s)" in report
     assert "cheaper" not in report
-    assert _field_row(report, "model_name") == ["model_name", "—", "—", "—"]
+    assert _field_row(report, "model_name") == ["model_name", "—", "—", "—", "—", "—", "—"]
 
     flagged = tmp_path / "on"
     root = _build_tree(flagged, reviewed=False)
@@ -144,14 +194,30 @@ def test_unreviewed_gold_is_listed_and_scored_only_when_requested(tmp_path: Path
             include_unreviewed=True,
             dry_run=True,
             client_factory=_forbid_client,
-        )
+        ).report
     )
 
     assert "preliminary" in report.lower()
     assert "× cheaper" in report
     assert _field_row(report, "haiku")[-1].endswith("× cheaper)")
-    assert _field_row(report, "model_name") == ["model_name", "1.000", "0.000", "1.000"]
-    assert _field_row(report, "manufacturer") == ["manufacturer", "1.000", "1.000", "0.000"]
+    assert _field_row(report, "model_name") == [
+        "model_name",
+        "1.000",
+        "0.000",
+        "1.000",
+        "1.000",
+        "1.000",
+        "1.000",
+    ]
+    assert _field_row(report, "manufacturer") == [
+        "manufacturer",
+        "1.000",
+        "1.000",
+        "0.000",
+        "1.000",
+        "1.000",
+        "1.000",
+    ]
     assert "| description |" not in report
 
 
@@ -441,7 +507,7 @@ def test_rescore_rebuilds_the_report_without_calling_a_model(tmp_path: Path) -> 
         dry_run=False,
         rescore=True,
         client_factory=_forbid_client,
-    )
+    ).report
 
     assert jsonl.read_bytes() == before
     assert report == root / "evals" / "report.md"
@@ -679,7 +745,7 @@ def test_dry_run_writes_only_inside_the_run_directory(tmp_path: Path) -> None:
         include_unreviewed=True,
         dry_run=True,
         client_factory=_forbid_client,
-    )
+    ).report
 
     assert report_md.read_text(encoding="utf-8") == "CANARY-REPORT"
     assert plot.read_bytes() == b"CANARY-PLOT"
@@ -696,6 +762,12 @@ def test_dry_run_writes_only_inside_the_run_directory(tmp_path: Path) -> None:
     assert (run_dir / "review.csv").is_file()
     assert (run_dir / "pricing.yaml").read_bytes() == source
     assert "https://example.test/pricing" in report.read_text(encoding="utf-8")
+    text = report.read_text(encoding="utf-8")
+    assert "Open-weight models via Melious" in text
+    assert "gemma-4-31b" in text
+    assert "deepseek-v4-flash" in text
+    assert "mistral-small-4" in text
+    assert "reasoning_effort low" in text
 
     bare = _build_tree(tmp_path / "bare")
     run_evaluation(
@@ -747,6 +819,304 @@ def test_winner_uses_accuracy_then_cost() -> None:
     assert _winner([sonnet, haiku], allow=True) == "haiku"
     assert _winner([better, haiku], allow=True) == "sonnet"
     assert _winner([sonnet, haiku], allow=False) is None
+    assert (
+        _winner(
+            [_stats("sonnet", 0.9, 0.05), _stats("gemma-4-31b", 1.0, 0.001)],
+            allow=True,
+            complete={"sonnet"},
+        )
+        == "sonnet"
+    )
+    assert _winner([sonnet, _stats("gemma-4-31b", 1.0, 0.001)], allow=True, complete=set()) is None
+
+
+def test_marker_distinguishes_open_weight_arms() -> None:
+    assert _marker("melious") == "s"
+    assert _marker("anthropic") == "o"
+    assert _marker(None) == "o"
+
+
+def test_pareto_front_skips_an_incomplete_arm(tmp_path: Path) -> None:
+    pytest.importorskip("matplotlib")
+    front = write_plots(
+        tmp_path / "pareto.png",
+        tmp_path / "runs.png",
+        [_stats("sonnet", 0.9, 0.05), _stats("gemma-4-31b", 1.0, 0.001)],
+        [],
+        "USD",
+        dry_run=False,
+        preliminary=False,
+        providers={"sonnet": "anthropic", "gemma-4-31b": "melious"},
+        coverage={"sonnet": (27, 27), "gemma-4-31b": (12, 27)},
+        complete={"sonnet"},
+    )
+
+    assert [point.arm for point in front] == ["sonnet"]
+
+
+def test_eur_cost_uses_the_fx_rate(tmp_path: Path) -> None:
+    prices = load_prices(_write_prices(tmp_path / "pricing.yaml", EUR_PRICES))
+
+    assert prices.fx is not None
+    assert prices.fx.eur_usd == Decimal("1.0907")
+    assert native_cost(prices, "gemma-4-31b", 1_000_000, 2_000_000) == Decimal("0.70")
+    assert call_cost(prices, "gemma-4-31b", 1_000_000, 0) == Decimal("0.10") * Decimal("1.0907")
+    assert call_cost(prices, "claude-sonnet-5-5", 1_000_000, 0) == Decimal(2)
+
+
+def test_eur_prices_without_fx_fail(tmp_path: Path) -> None:
+    with pytest.raises(PricingError, match="fx"):
+        load_prices(_write_prices(tmp_path / "pricing.yaml", EUR_PRICES.replace("fx:", "ignored:")))
+
+
+def test_result_without_billed_eur_loads() -> None:
+    row = _stored("sonnet", "widget.pdf", 1, ok=True, values=_values(100)).to_json()
+    del row["billed_eur"]
+
+    assert StoredRun.from_json(row).billed_eur is None
+
+
+def test_calls_are_breadth_first_and_melious_is_cheapest_first(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pytest.importorskip("matplotlib")
+    root = _build_tree(tmp_path, reviewed=True)
+    _add_gold(root, "other.json", "other.pdf")
+    monkeypatch.setattr("evals.runner.ARMS", _ORDER_ARMS)
+    log: list[tuple[str, str]] = []
+
+    run_evaluation(
+        root=root,
+        category="widget",
+        run_id="order",
+        include_unreviewed=False,
+        dry_run=False,
+        runs=2,
+        client_factory=lambda model: _Log(model, log),
+    )
+
+    models = [arm.model for arm in _ORDER_ARMS]
+    texts = {"other.pdf": "other.pdf", "widget.pdf": "Weight: 100 g."}
+    cycle = [(model, texts[document]) for model in models for document in ("other.pdf", "widget.pdf")]
+    assert log == cycle + cycle
+
+
+def test_quota_stops_only_melious_arms(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    pytest.importorskip("matplotlib")
+    root = _build_tree(tmp_path, reviewed=True)
+    monkeypatch.setattr(
+        "evals.runner.ARMS",
+        (
+            Arm("sonnet", "claude-sonnet-5-5", False, "anthropic"),
+            Arm("haiku", "claude-haiku-5-5", False, "anthropic"),
+            Arm("gemma-4-31b", "gemma-4-31b", False, "melious"),
+            Arm("deepseek-v4-flash", "deepseek-v4-flash-0731", False, "melious"),
+        ),
+    )
+    calls: list[str] = []
+    output = run_evaluation(
+        root=root,
+        category="widget",
+        run_id="quota",
+        include_unreviewed=False,
+        dry_run=False,
+        runs=2,
+        client_factory=lambda model: _Quota(model, calls),
+    )
+
+    assert calls == [
+        "claude-sonnet-5-5",
+        "claude-haiku-5-5",
+        "gemma-4-31b",
+        "claude-sonnet-5-5",
+        "claude-haiku-5-5",
+    ]
+    assert output.stopped_for_quota is True
+    assert ("gemma-4-31b", 0, 2) in output.missing
+    assert ("deepseek-v4-flash", 0, 2) in output.missing
+    assert all(arm != "sonnet" for arm, _, _ in output.missing)
+    rows = [
+        json.loads(line)
+        for line in (root / "evals" / "results" / "quota" / "results.jsonl").read_text().splitlines()
+    ]
+    assert [row["arm"] for row in rows] == ["sonnet", "haiku", "sonnet", "haiku"]
+    text = output.report.read_text(encoding="utf-8")
+    assert "gemma-4-31b incomplete (0/2)" in text
+    assert "deepseek-v4-flash incomplete (0/2)" in text
+    assert "An incomplete arm is scored only on the cells it has and cannot win." in text
+    assert "Winner: gemma-4-31b" not in text
+    assert "Winner: haiku." in text
+
+
+def test_main_exits_nonzero_when_cells_are_missing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    report = tmp_path / "report.md"
+    report.write_text("report", encoding="utf-8")
+
+    def fake(**kwargs: object) -> EvalOutput:
+        return EvalOutput(report, (("gemma-4-31b", 12, 27),), True)
+
+    monkeypatch.setattr("evals.runner.run_evaluation", fake)
+
+    assert main(["--root", str(tmp_path), "--category", "widget", "--run-id", "quota"]) == 1
+    captured = capsys.readouterr()
+    assert str(report) in captured.out
+    assert "Melious calls stopped: quota." in captured.err
+    assert "gemma-4-31b: 15 cells missing (12/27)" in captured.err
+
+
+def test_missing_melious_key_fails_before_any_call(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pytest.importorskip("matplotlib")
+    root = _build_tree(tmp_path, reviewed=True)
+    monkeypatch.delenv("MELIOUS_API_KEY", raising=False)
+    created: list[str] = []
+
+    class Boom:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            created.append("client")
+
+        def close(self) -> None:
+            return None
+
+    monkeypatch.setattr("evals.runner.AnthropicClient", Boom)
+    monkeypatch.setattr("evals.runner.OpenAICompatClient", Boom)
+
+    with pytest.raises(EvalError, match="MELIOUS_API_KEY is not set"):
+        run_evaluation(
+            root=root,
+            category="widget",
+            run_id="nokey",
+            include_unreviewed=False,
+            dry_run=False,
+            runs=1,
+        )
+
+    assert created == []
+
+
+def test_extend_copies_results_and_fills_only_missing_cells(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pytest.importorskip("matplotlib")
+    root = _build_tree(tmp_path, reviewed=True)
+    monkeypatch.setattr("evals.runner.ARMS", _ORDER_ARMS[:1] + _ORDER_ARMS[1:])
+    source = root / "evals" / "results" / "source"
+    source.mkdir(parents=True)
+    (source / "pricing.yaml").write_text("not: copied\n", encoding="utf-8")
+    seeded = _stored("sonnet", "widget.pdf", 1, ok=True, values=_values(100), cost_usd=0.01)
+    (source / "results.jsonl").write_text(json.dumps(seeded.to_json()) + "\n", encoding="utf-8")
+    calls: list[str] = []
+
+    run_evaluation(
+        root=root,
+        category="widget",
+        run_id="extended",
+        include_unreviewed=False,
+        dry_run=False,
+        runs=1,
+        extend="source",
+        client_factory=lambda model: _Log(model, calls),
+    )
+
+    assert calls == [
+        (arm.model, "Weight: 100 g.") for arm in _ORDER_ARMS if arm.name != "sonnet"
+    ]
+    snapshot = (root / "evals" / "results" / "extended" / "pricing.yaml").read_text(encoding="utf-8")
+    assert "not: copied" not in snapshot
+    assert "https://example.test/pricing" in snapshot
+    rows = [
+        json.loads(line)
+        for line in (root / "evals" / "results" / "extended" / "results.jsonl").read_text().splitlines()
+    ]
+    assert [row["arm"] for row in rows] == ["sonnet", "gemma-4-31b", "deepseek-v4-flash", "mistral-small-4"]
+
+
+def test_resume_skips_finished_cells_for_every_provider(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pytest.importorskip("matplotlib")
+    root = _build_tree(tmp_path, reviewed=True)
+    monkeypatch.setattr("evals.runner.ARMS", _ORDER_ARMS[:2])
+    run_dir = root / "evals" / "results" / "resume-providers"
+    run_dir.mkdir(parents=True)
+    seeded = [
+        _stored("sonnet", "widget.pdf", 1, ok=False, error_kind="api", error="overloaded"),
+        _stored("gemma-4-31b", "widget.pdf", 1, ok=True, values=_values(100)),
+    ]
+    (run_dir / "results.jsonl").write_text(
+        "".join(json.dumps(record.to_json()) + "\n" for record in seeded),
+        encoding="utf-8",
+    )
+    calls: list[str] = []
+
+    run_evaluation(
+        root=root,
+        category="widget",
+        run_id="resume-providers",
+        include_unreviewed=False,
+        dry_run=False,
+        runs=1,
+        client_factory=lambda model: _Log(model, calls),
+    )
+
+    assert calls == [("claude-sonnet-5-5", "Weight: 100 g.")]
+
+
+def test_context_overflow_does_not_stop_the_run(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pytest.importorskip("matplotlib")
+    root = _build_tree(tmp_path, reviewed=True)
+    monkeypatch.setattr("evals.runner.ARMS", _ORDER_ARMS[1:3])
+    calls: list[str] = []
+
+    output = run_evaluation(
+        root=root,
+        category="widget",
+        run_id="context",
+        include_unreviewed=False,
+        dry_run=False,
+        runs=1,
+        client_factory=lambda model: _Failing(model, calls, {"gemma-4-31b"}),
+    )
+
+    assert calls == ["gemma-4-31b", "deepseek-v4-flash-0731"]
+    assert output.missing == ()
+    rows = [
+        json.loads(line)
+        for line in (root / "evals" / "results" / "context" / "results.jsonl").read_text().splitlines()
+    ]
+    gemma = next(row for row in rows if row["arm"] == "gemma-4-31b")
+    assert gemma["error_kind"] == "model"
+    assert gemma["ok"] is False
+
+
+def test_fatal_melious_error_stops_before_the_report(tmp_path: Path) -> None:
+    root = _build_tree(tmp_path, reviewed=True)
+
+    with pytest.raises(ExtractionError) as caught:
+        run_evaluation(
+            root=root,
+            category="widget",
+            run_id="fatal",
+            include_unreviewed=False,
+            dry_run=False,
+            runs=1,
+            client_factory=lambda model: _Fatal(),
+        )
+
+    assert caught.value.kind == "fatal"
+    assert not (root / "evals" / "results" / "fatal" / "report.md").exists()
 
 
 def test_prompt_includes_the_worked_example_only_when_given() -> None:
@@ -802,8 +1172,14 @@ def test_committed_pricing_file_is_only_read() -> None:
     assert prices.currency == "USD"
     assert prices.source_url.startswith("https://")
     assert prices.retrieved
-    assert "claude-sonnet-5-5" in prices.models
-    assert "claude-haiku-5-5" in prices.models
+    assert prices.models["claude-sonnet-5-5"].currency == "USD"
+    assert prices.models["claude-haiku-5-5"].currency == "USD"
+    assert prices.models["gemma-4-31b"].currency == "EUR"
+    assert prices.models["deepseek-v4-flash-0731"].currency == "EUR"
+    assert prices.models["mistral-small-4-119b-instruct"].currency == "EUR"
+    assert prices.fx is not None
+    assert prices.fx.eur_usd == Decimal("1.0907")
+    assert "melious.ai" in prices.models["gemma-4-31b"].source_url
 
 
 @respx.mock
@@ -907,6 +1283,79 @@ class _Recorder:
         return None
 
 
+class _Log:
+    def __init__(self, model: str, log: list) -> None:
+        self.model = model
+        self.log = log
+
+    def extract(self, schema, source_text, model_cls, example=None):
+        self.log.append((self.model, source_text))
+        payload = {
+            field["name"]: {"value": None, "evidence": "", "confidence": "low"}
+            for field in schema["fields"]
+        }
+        return ExtractionResult(
+            extraction=model_cls.model_validate(payload),
+            usage=ExtractionUsage(self.model, 20, 10, 0.2, thinking_tokens=4),
+        )
+
+    def close(self) -> None:
+        return None
+
+
+class _Quota:
+    def __init__(self, model: str, calls: list[str]) -> None:
+        self.model = model
+        self.calls = calls
+
+    def extract(self, schema, source_text, model_cls, example=None):
+        self.calls.append(self.model)
+        if self.model == "gemma-4-31b":
+            raise ExtractionError("no balance", kind="quota")
+        payload = {
+            field["name"]: {"value": None, "evidence": "", "confidence": "low"}
+            for field in schema["fields"]
+        }
+        return ExtractionResult(
+            extraction=model_cls.model_validate(payload),
+            usage=ExtractionUsage(self.model, 20, 10, 0.2, thinking_tokens=4),
+        )
+
+    def close(self) -> None:
+        return None
+
+
+class _Failing:
+    def __init__(self, model: str, calls: list[str], fail: set[str]) -> None:
+        self.model = model
+        self.calls = calls
+        self.fail = fail
+
+    def extract(self, schema, source_text, model_cls, example=None):
+        self.calls.append(self.model)
+        if self.model in self.fail:
+            raise ExtractionError("context is too long", kind="model")
+        payload = {
+            field["name"]: {"value": None, "evidence": "", "confidence": "low"}
+            for field in schema["fields"]
+        }
+        return ExtractionResult(
+            extraction=model_cls.model_validate(payload),
+            usage=ExtractionUsage(self.model, 20, 10, 0.2, thinking_tokens=4),
+        )
+
+    def close(self) -> None:
+        return None
+
+
+class _Fatal:
+    def extract(self, schema, source_text, model_cls, example=None):
+        raise ExtractionError("bad key", kind="fatal")
+
+    def close(self) -> None:
+        return None
+
+
 def _forbid_client(model: str) -> None:
     raise AssertionError(f"dry run constructed a client for {model}")
 
@@ -991,9 +1440,17 @@ def _read_report(path: Path) -> str:
     return path.read_text(encoding="utf-8")
 
 
-def _write_prices(path: Path) -> Path:
-    path.write_text(PRICES, encoding="utf-8")
+def _write_prices(path: Path, pricing: str = PRICES) -> Path:
+    path.write_text(pricing, encoding="utf-8")
     return path
+
+
+def _add_gold(root: Path, name: str, document: str) -> None:
+    gold_dir = root / "evals" / "widget" / "gold"
+    payload = json.loads((gold_dir / "widget.json").read_text(encoding="utf-8"))
+    payload["document"] = document
+    (gold_dir / name).write_text(json.dumps(payload), encoding="utf-8")
+    (root / "evals" / "widget" / "pdfs" / document).write_bytes(_minimal_pdf(document))
 
 
 def _build_tree(

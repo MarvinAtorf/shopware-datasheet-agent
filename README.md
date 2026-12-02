@@ -9,7 +9,7 @@ Milestone M4.2 is the Shopware App inside the admin.
 
 ## Results
 
-v3 has the same field accuracy on every arm, no hallucinations, and haiku is about 17.8× cheaper than sonnet.
+The current report extends v3 with three Melious arms (run `20261202T111732Z`). Gemma 4 31B matches the Claude arms on field accuracy (1.000) at about Haiku's cost, with latency p50 48 s. Haiku remains the winner. DeepSeek V4 Flash is the cheapest arm and is on the Pareto front. There are no hallucinations. The Melious calls cost about 0.15 EUR.
 
 ![Cost vs. field accuracy per arm](evals/report/pareto.png)
 
@@ -324,8 +324,9 @@ Siemens with empty evidence on bosch_tie20301.
 The first hallucination count mixed stitched quotes with invented values,
 and rescoring splits unsupported evidence from hallucinations.
 
-v1 is [evals/history/v1/report.md](evals/history/v1/report.md). v3 is the
-current [evals/report.md](evals/report.md).
+v1 is [evals/history/v1/report.md](evals/history/v1/report.md). The
+current [evals/report.md](evals/report.md) keeps the v3 Claude rows and
+adds the Melious extend.
 
 | arm | field accuracy v1 | field accuracy v3 | manufacturer v1 | manufacturer v3 | model_name v1 | model_name v3 | cost p50 v1 (USD) | cost p50 v3 (USD) |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |

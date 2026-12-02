@@ -38,5 +38,5 @@ testpaths = ["tests"]
 pythonpath = ["."]
 addopts = ["-m", "not live"]
 markers = [
-    "live: calls the Anthropic Messages API; deselected unless -m live is passed",
+    "live: calls a model API; deselected unless -m live is passed",
 ]
