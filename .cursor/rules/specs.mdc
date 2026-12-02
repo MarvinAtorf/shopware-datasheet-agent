@@ -1,0 +1,26 @@
+---
+description: Project rules derived from SPEC.md
+alwaysApply: true
+---
+- SPEC.md is the single source of truth. Read it before every task.
+- Implement only the milestone I name. Never start the next one.
+- Before writing code: list your plan and all files you will create
+  or change, then wait for my OK.
+- Never hardcode category-specific fields; everything category-specific
+  comes from `schemas/`.
+- No new dependencies without listing them in the plan first.
+- Secrets only via `.env`; never commit them.
+- All code comments and docstrings in English.
+- After finishing: list changed files and how to verify the result.
+
+## Commits
+- Use Conventional Commits: `<type>(<scope>): <summary>`
+- Types: feat, fix, test, docs, refactor, chore, eval
+- Scopes: core, schemas, ingest, extraction, shopware, review,
+  evals, docker, repo
+- Summary in English, imperative mood, lowercase, no period,
+  max. 72 characters
+- Body (optional) explains why, not what
+- Add `Refs: M<n>` for milestone work
+- One logical change per commit; never mix refactoring and features
+- Never commit without my explicit OK; propose the message first

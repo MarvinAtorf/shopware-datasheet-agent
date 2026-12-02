@@ -375,8 +375,16 @@ Day 5
   classifications filled, live report with all four gates
 - M6: README with setup, demo GIF, eval results, and
   "Where the agent was wrong" section
-- Stretch, if time allows: `monitor` schema + 5-document gold set,
-  run with the best arm from M5, results added to the report
+- M6.1: the review app follows the Shopware admin look. Meteor
+  design tokens (light and dark via prefers-color-scheme), vendored
+  Inter font, separate Review (accept/reject) and Edit columns, the
+  rounding flag inside the Status cell, and a table that fits the
+  admin modal (898x658) without horizontal scrolling. The app uses
+  Claude Haiku 5.5 by default (see Decisions). Verify: open the
+  modal in the admin, run one datasheet, and check light and dark.
+- Stretch, if time allows (not done): `monitor` schema + 5-document
+  gold set, run with the best arm from M5, results added to the
+  report
 
 ## 9. Working rules for the coding agent
 - Implement one milestone at a time; do not start the next one
@@ -412,6 +420,11 @@ Day 5
   implement and sufficient for the prototype. Properties (filterable
   in the storefront) are a documented follow-up, not part of scope.
 - LLM providers: Anthropic for M2–M5 and for the review app.
+  The review app uses Claude Haiku 5.5 by default: in the
+  coffee_machine evals it matched Sonnet 5.5 on field accuracy
+  with no hallucinations at about 1/18 of the cost. The optional
+  EXTRACTION_MODEL variable overrides the model. Evals and the
+  verify scripts keep their own model settings.
   M5.1 adds three open-weight models through Melious, an
   EU-hosted OpenAI-compatible gateway: Gemma 4 31B, DeepSeek V4
   Flash, and Mistral Small 4. They are eval-only and are not part
