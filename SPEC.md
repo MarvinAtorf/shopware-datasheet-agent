@@ -110,8 +110,9 @@ supported.
 - UI: server-rendered Jinja2 templates + HTMX (no SPA)
 - Storage: SQLite (runs, field decisions, cost log, registered shops)
 - PDF text: pdfplumber
-- LLM: provider-agnostic client interface. The implementation in
-  M2–M5 is the Anthropic API with structured output (tool use)
+- LLM: provider-agnostic client interface. The review app uses the
+  Anthropic API with structured output (tool use). Evals also call
+  Melious through an OpenAI-compatible client.
 - Shopware 6: local instance via Docker, must run natively on arm64
   (Apple Silicon); Admin API via OAuth client_credentials
 - Mapping: schema fields → product custom fields (one custom field
@@ -124,7 +125,7 @@ Modules:
 - `core/` – schema loader, dynamic model builder, unit conversion
 - `ingest/` – PDF to text
 - `extraction/` – prompt builder, LLM client interface, Anthropic
-  client, evidence check
+  client, OpenAI-compatible client, evidence check
 - `shopware/` – API client (auth, search, read and patch product,
   create or align custom field set from schema)
 - `review/` – FastAPI routes + templates
@@ -169,10 +170,18 @@ Modules:
   - `coffee_machine`: 9 real manufacturer datasheets; a 10th is
     optional
   - `monitor` (stretch): 5 datasheets
-- Arms: each model + prompt combination is one arm
+- Arms: each model + prompt combination is one arm. The runner
+  finishes run 1 for every arm and document before run 2, and run 2
+  before run 3. Within a run it follows the list below.
   - `sonnet` – Claude Sonnet 5.5, zero-shot (baseline)
   - `haiku` – Claude Haiku 5.5, zero-shot
   - `haiku-fewshot` – Claude Haiku 5.5 with the few-shot example
+  - `gemma-4-31b` – Gemma 4 31B via Melious, zero-shot
+  - `deepseek-v4-flash` – DeepSeek V4 Flash via Melious, zero-shot
+  - `mistral-small-4` – Mistral Small 4 via Melious, zero-shot
+- The Melious arms use `reasoning_effort` low and no few-shot
+  example. They are listed cheapest first, so a balance failure
+  still leaves a finished pass on the cheaper models.
 - Each arm runs every document 3 times (self-consistency)
 - Evals do not need Shopware
 - Transient API errors (429, 529, 5xx, timeouts) are retried with
@@ -180,6 +189,16 @@ Modules:
   as `api` or `model` (no tool call, or the tool input does not
   match the schema). Gate 1 counts model failures only. API
   failures are listed in the report and are run again on resume.
+- A Melious `billing_error` other than `billing_hold_creation_failed`
+  is `quota`. That cell is not stored, and no later Melious cell is
+  called. Claude cells in the same run still execute. The report is
+  written, incomplete arms are marked, and the process exits 1.
+  `billing_hold_creation_failed` is retried once. A 400 whose code
+  is `context_length_exceeded`, or whose message says the context
+  is too long, is a `model` error for that cell only. Other 400,
+  401, 403, and 404 responses abort before the report. A
+  `Retry-After` above 60 seconds is not slept; that call ends as
+  `api`. 60 seconds is still slept.
 
 ### 6.2 Gold labelling
 - Gold templates are pre-filled with baseline output – this is NOT
@@ -225,14 +244,20 @@ Modules:
   (`output_tokens` already includes them; `thinking_tokens` is
   recorded and is not added a second time). Prices are not in
   code and are not fetched. `evals/pricing.yaml` is maintained by
-  hand. It lists `source_url`, `retrieved`, `currency`, and per
-  model a list of tiers. Each tier has `max_input_tokens` (null
-  means no upper limit) and input and output rates in USD per 1M
-  tokens. The first tier whose `max_input_tokens` is greater than
-  or equal to the request's input tokens applies; the whole
-  request pays that tier. Each run copies the file to
+  hand. The Anthropic block lists `source_url`, `retrieved`,
+  `currency: USD`, and per model a list of tiers. The `melious`
+  block has its own source, date, and `currency: EUR`. `fx.eur_usd`
+  is USD per EUR. A EUR tier cost is multiplied by that rate to
+  produce `cost_usd`. Cached prompt tokens are not discounted.
+  Each tier has `max_input_tokens` (null means no upper limit) and
+  input and output rates per 1M tokens in the model's currency.
+  The first tier whose `max_input_tokens` is greater than or equal
+  to the request's input tokens applies; the whole request pays
+  that tier. Each run copies the current file to
   `evals/results/<run-id>/pricing.yaml` and does not modify the
-  original. The run fails if an arm's model is missing.
+  original. `--extend` does not copy the source run's snapshot.
+  The run fails if an arm's model is missing, or if a model is
+  priced in EUR and `fx` is missing.
 - Gate 4 – Stability: self-consistency across the 3 runs
 
 ### 6.4 Review & report
@@ -264,10 +289,30 @@ Modules:
   review file.
 - `--include-unreviewed` scores drafts and marks the report
   preliminary
+- An arm with fewer completed cells than scored documents times
+  `--runs` is labelled `incomplete (have/expected)`. A cell is
+  complete when the row is `ok` or `error_kind` is `model`.
+  Metrics use the cells the arm has. An incomplete arm cannot
+  win, and the report says so under the gate table. Pareto points
+  are still drawn. The Pareto front and the "on front" column use
+  complete arms only. Claude points use a circle and Melious
+  points use a square.
+- When Melious arms are present, the report has an "Open-weight
+  models via Melious" section and a "Billed vs computed" section.
+  Billed EUR is the amount on the response. Computed EUR is the
+  tier price for the same calls, before the FX conversion. Cost
+  columns stay in USD. The price-source lines show each model's
+  own currency, and the ECB rate for EUR models.
+- `--extend <run-id>` starts a new run, copies only that run's
+  `results.jsonl` when the new file is absent, and calls the
+  missing cells. Combining it with `--rescore`, or reusing the
+  source id, is an error. A second invocation of the new id
+  resumes. If any arm is short of cells, the process prints the
+  missing counts and exits 1. The report is still written.
 - No winner is named until every coffee_machine gold file is
-  marked reviewed: true, and a dry run never names one. The
-  winner is then the arm with the highest field accuracy; cost
-  p50 breaks a tie.
+  marked reviewed: true, and a dry run never names one. An
+  incomplete arm cannot win. The winner is then the complete arm
+  with the highest field accuracy; cost p50 breaks a tie.
 
 ## 7. Testing
 - Unit tests: schema loading and validation, dynamic model building,
@@ -314,9 +359,10 @@ Day 4
   checks them. Verify: a dry run with --include-unreviewed writes
   the report and both plots under evals/results/<run-id>/ and
   names no winner.
-- M5.1 (not part of M5): hosted non-Anthropic arms, Mistral Small 4
-  via la Plateforme for EU hosting and Gemini 3.5 Flash-Lite,
-  through one OpenAI-compatible client.
+- M5.1 (not part of M5): three open-weight arms through Melious
+  (Gemma 4 31B, DeepSeek V4 Flash, and Mistral Small 4), hosted in
+  the EU, via one OpenAI-compatible client. A live extend reuses
+  the v3 Claude rows and calls only the Melious cells.
 
 Day 5
 - M5 finished: human review sets reviewed: true, review file
@@ -359,17 +405,20 @@ Day 5
 - Attributes are stored as custom fields, not properties: faster to
   implement and sufficient for the prototype. Properties (filterable
   in the storefront) are a documented follow-up, not part of scope.
-- LLM providers: Anthropic for M2–M5. Hosted non-Anthropic models
-  are M5.1 (Mistral Small 4 via la Plateforme for EU hosting, and
-  Gemini 3.5 Flash-Lite) through one OpenAI-compatible client, and
-  are not part of M5.
+- LLM providers: Anthropic for M2–M5 and for the review app.
+  M5.1 adds three open-weight models through Melious, an
+  EU-hosted OpenAI-compatible gateway: Gemma 4 31B, DeepSeek V4
+  Flash, and Mistral Small 4. They are eval-only and are not part
+  of M5.
 - Evaluation method: arms vs. baseline with four gates, gold labels
   from reviewed templates, review classification
   correct / regression / tie.
-- Eval prices live in evals/pricing.yaml, maintained by hand, with
-  the source URL, the retrieved date, and the currency. The runner
-  copies that file into the run directory. It does not fetch prices
-  and does not hardcode them.
+- Eval prices live in evals/pricing.yaml, maintained by hand.
+  Anthropic models are USD. Melious models are EUR and are
+  converted with fx.eur_usd (USD per EUR). The runner copies the
+  current file into the run directory. It does not fetch prices
+  and does not hardcode them. `--extend` does not reuse the source
+  run's price snapshot.
 - Common fields: the schema loader appends manufacturer,
   model_name and description to every category schema; category
   YAML files contain only category-specific fields.
@@ -431,10 +480,13 @@ Day 5
 - The M1 script lists existing products; the user sets one
   product number in SHOPWARE_DEMO_PRODUCT_NUMBER. That variable
   is optional.
-- .env variables: ANTHROPIC_API_KEY, SHOPWARE_URL,
-  SHOPWARE_ACCESS_KEY_ID, SHOPWARE_SECRET_ACCESS_KEY,
-  SHOPWARE_DEMO_PRODUCT_NUMBER, APP_NAME, APP_SECRET,
-  APP_URL_INTERNAL, APP_URL_PUBLIC. The demo product number is
+- .env variables: ANTHROPIC_API_KEY, MELIOUS_API_KEY,
+  MELIOUS_BASE_URL, SHOPWARE_URL, SHOPWARE_ACCESS_KEY_ID,
+  SHOPWARE_SECRET_ACCESS_KEY, SHOPWARE_DEMO_PRODUCT_NUMBER,
+  APP_NAME, APP_SECRET, APP_URL_INTERNAL, APP_URL_PUBLIC.
+  MELIOUS_BASE_URL is optional and defaults to
+  https://api.melious.ai/v1. The eval runner reads the Melious
+  variables. The review app does not. The demo product number is
   optional and is read only by scripts/m1_verify.py.
   Application code must never read it.
 - PDF text extraction: pdfplumber. Compared with PyMuPDF on the
@@ -444,9 +496,10 @@ Day 5
   1534 vs 1559). pdfplumber stays. PyMuPDF is AGPL and is not
   a dependency.
 - No winner is named until every coffee_machine gold file is
-  marked reviewed: true; the stretch goal waits on that. The
-  winner is the arm with the highest field accuracy; cost p50
-  breaks a tie. A dry run does not name a winner.
+  marked reviewed: true; the stretch goal waits on that. An
+  incomplete arm cannot win. The winner is the complete arm with
+  the highest field accuracy; cost p50 breaks a tie. A dry run
+  does not name a winner.
 - Shopware integration via App System, not a plugin: no PHP code in
   the shop, the FastAPI service stays the backend, and the approach
   also works with Shopware Cloud. A plugin would be the alternative

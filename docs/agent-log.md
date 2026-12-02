@@ -161,3 +161,39 @@ v3: the first hallucination rate mixed stitched quotes with invented
 values. It was split into unsupported evidence and hallucinations.
 Stitched fragments must lie within 300 characters. The same run was
 rescored without model calls.
+
+## M5.1
+
+Times are Europe/Berlin on 2026-12-02.
+
+- 11:51 — M5.1 requested (plan first).
+- 12:03 — plan approved with five changes, implementation started.
+- 12:15 — `uv run pytest`: 184 passed, 2 live tests deselected.
+  Commits `0c34ce6` and `ebcb3bb`.
+
+Three open-weight arms sit beside the Claude arms: `gemma-4-31b`,
+`deepseek-v4-flash`, and `mistral-small-4`. Melious is called with
+httpx, not the OpenAI SDK, so a billing refusal is not retried.
+`reasoning_effort` is low. None of the new arms uses the few-shot
+example. Prices are EUR and `cost_usd` multiplies by the ECB rate
+1.0907 USD per EUR, retrieved 2026-12-02.
+
+The runner finishes one run for every arm before the next run, and
+calls the Melious arms cheapest first. A quota response is not
+stored and stops later Melious cells. Claude cells in that run still
+execute. The report is written, incomplete arms are labelled, and
+the process exits 1. A context overflow is a model error for that
+cell only. Other 400, 401, 403, and 404 responses still abort
+before the report. `Retry-After` above 60 seconds is not slept.
+
+The review app still uses the Anthropic client. The live extend is
+not started here. It reuses the 81 Claude rows from
+`20261201T151730Z` and calls only the Melious cells:
+
+```bash
+uv run --group evals --env-file .env python -m evals.runner --extend 20261201T151730Z
+```
+
+`evals/results/` stays gitignored. The new `results.jsonl` is not
+added. A dry extend is a wiring check: it mixes those Claude rows
+with synthetic Melious rows and is not a quality result.
