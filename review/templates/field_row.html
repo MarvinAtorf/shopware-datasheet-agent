@@ -29,7 +29,11 @@
   <td class="edit">
     {% set edit_url = path_for('/runs/' ~ row.run_id ~ '/fields/' ~ row.field_name ~ '/edit', token, prefix) %}
     <form method="post" action="{{ edit_url }}" hx-post="{{ edit_url }}" hx-target="closest tr" hx-swap="outerHTML">
+      {% if row.long %}
+      <textarea name="value" rows="3" aria-label="{{ row.field_name }}">{{ row.edit_value }}</textarea>
+      {% else %}
       <input name="value" value="{{ row.edit_value }}" aria-label="{{ row.field_name }}">
+      {% endif %}
       {% if row.unit %}<span class="unit">{{ row.unit }}</span>{% endif %}
       <button type="submit" aria-pressed="{{ 'true' if row.decision == 'edit' else 'false' }}">Save edit</button>
     </form>

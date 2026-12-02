@@ -99,7 +99,7 @@
     ul { padding-left: 1.2rem; }
     li { margin: 0.2rem 0; }
     label { display: block; margin: 0 0 0.3rem; font-weight: 600; font-size: 0.85rem; color: var(--color-text-secondary-default); }
-    input, select {
+    input, select, textarea {
       font: inherit;
       color: inherit;
       border: 1px solid var(--color-border-primary-default);
@@ -124,10 +124,9 @@
     }
     button:hover { background: var(--color-background-secondary-default); }
     button:disabled { opacity: 0.5; cursor: default; }
-    /* Primary actions: Extract, Accept, Approve. */
+    /* Primary actions outside the review table: Extract and Approve. */
     form[action$="/runs"] button[type="submit"],
     form[action*="/runs?"] button[type="submit"],
-    form[action*="/accept"] button,
     form[action*="/approve"] button {
       background: var(--color-interaction-primary-default);
       border-color: var(--color-interaction-primary-default);
@@ -135,7 +134,6 @@
     }
     form[action$="/runs"] button[type="submit"]:hover,
     form[action*="/runs?"] button[type="submit"]:hover,
-    form[action*="/accept"] button:hover,
     form[action*="/approve"] button:hover { background: var(--color-interaction-primary-hover); }
     form[action*="/approve"] { margin-top: 1rem; }
     form[action*="/approve"] button { font-size: 0.95rem; padding: 0.5rem 1.4rem; }
@@ -169,22 +167,35 @@
     th:nth-child(1) { width: 100px; }
     th:nth-child(2) { width: 74px; }
     th:nth-child(3) { width: 78px; }
-    th:nth-child(5) { width: 106px; }
+    th:nth-child(5) { width: 102px; }
     th:nth-child(6) { width: 82px; }
-    th:nth-child(7) { width: 136px; }
+    th:nth-child(7) { width: 133px; }
     th:nth-child(8) { width: 172px; }
     tbody tr:last-child td { border-bottom: 0; }
     th, td:first-child, td:not(:nth-child(4)) { overflow-wrap: normal; word-break: normal; }
     td:first-child { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.72rem; }
-    td:nth-child(4) { overflow-wrap: anywhere; }
+    td:nth-child(4) { overflow-wrap: normal; word-break: normal; }
     tr[data-decision="accept"] td,
-    tr[data-decision="edit"] td { background: var(--color-background-positive-default); }
-    tr[data-decision="reject"] td { background: var(--color-background-critical-default); color: var(--color-text-secondary-default); }
-    tr[data-decision="reject"] form[action*="/accept"] button,
-    tr[data-decision="edit"] form[action*="/accept"] button {
-      background: var(--color-background-primary-default);
-      border-color: var(--color-border-primary-default);
-      color: var(--color-text-primary-default);
+    tr[data-decision="edit"] td {
+      background: color-mix(in srgb, var(--color-background-positive-default) 40%, var(--color-background-primary-default));
+    }
+    tr[data-decision="accept"] td:first-child,
+    tr[data-decision="edit"] td:first-child {
+      border-left: 3px solid var(--color-text-positive-default);
+    }
+    tr[data-decision="reject"] td {
+      background: color-mix(in srgb, var(--color-background-critical-default) 40%, var(--color-background-primary-default));
+    }
+    tr[data-decision="reject"] td:first-child {
+      border-left: 3px solid var(--color-text-critical-default);
+    }
+    tr[data-decision="accept"] form[action*="/accept"] button {
+      background: var(--color-interaction-primary-default);
+      border-color: var(--color-interaction-primary-default);
+      color: var(--color-static-white);
+    }
+    tr[data-decision="accept"] form[action*="/accept"] button:hover {
+      background: var(--color-interaction-primary-hover);
     }
     tr[data-decision="reject"] form[action*="/reject"] button {
       background: var(--color-text-critical-default);
@@ -196,12 +207,28 @@
       border-color: var(--color-interaction-primary-default);
       color: var(--color-static-white);
     }
+    tr[data-decision="edit"] form[action*="/edit"] button:hover {
+      background: var(--color-interaction-primary-hover);
+    }
     td button { padding: 0.2rem 0.4rem; font-size: 0.78rem; }
     td.review { white-space: nowrap; }
     td.review form { display: inline-block; margin: 0 0.2rem 0 0; vertical-align: middle; }
     td.review form:last-child { margin-right: 0; }
     td.edit form { display: flex; gap: 0.25rem; align-items: center; margin: 0; white-space: nowrap; }
     td.edit form input { width: 3.2rem; font-size: 0.78rem; padding: 0.2rem 0.4rem; }
+    td.edit form:has(textarea) {
+      flex-direction: column;
+      align-items: stretch;
+      white-space: normal;
+    }
+    td.edit form textarea {
+      width: 100%;
+      min-width: 0;
+      box-sizing: border-box;
+      font-size: 0.78rem;
+      padding: 0.2rem 0.4rem;
+      resize: vertical;
+    }
     .rounding {
       display: block;
       width: fit-content;

@@ -361,6 +361,14 @@ def test_review_page_shows_usage_units_and_logs_the_run(tmp_path: Path) -> None:
     assert 'class="unit"' not in description
     assert "Old description" in description
     assert "generated" in description
+    assert '<textarea name="value" rows="3"' in description
+    assert "A small widget." in description
+    manufacturer = _row(page.text, "manufacturer")
+    assert "<textarea" not in manufacturer
+    assert '<input name="value"' in manufacturer
+    primary = page.text.split("Primary actions", 1)[1].split("Review table", 1)[0]
+    assert "/accept" not in primary
+    assert 'tr[data-decision="accept"] form[action*="/accept"] button' in page.text
     row = _run_row(app, run_id)
     assert row["product_id"] == "p1"
     assert row["product_number"] == "SW10001"
