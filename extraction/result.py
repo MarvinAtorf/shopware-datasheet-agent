@@ -1,16 +1,18 @@
 """Validated extraction plus the model usage for that call."""
 
 from dataclasses import dataclass
+from decimal import Decimal
 
 from pydantic import BaseModel
 
 
 @dataclass(frozen=True)
 class ExtractionUsage:
-    """Token counts and duration for one Messages API call. No prices.
+    """Token counts and duration for one model call.
 
     thinking_tokens is the subset of output_tokens spent on reasoning.
-    Output billing already includes it.
+    Output billing already includes it. billed_eur is the EUR amount
+    reported by the provider, when the response includes one.
     """
 
     model: str
@@ -18,6 +20,7 @@ class ExtractionUsage:
     output_tokens: int
     duration_seconds: float
     thinking_tokens: int = 0
+    billed_eur: Decimal | None = None
 
 
 @dataclass(frozen=True)
