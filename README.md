@@ -1,13 +1,28 @@
 # shopware-datasheet-agent
 
-Clickable prototype that turns supplier datasheet PDFs into reviewed product
-data in a local Shopware 6 shop. Milestone M1 is the Shopware container and
-Admin API client. Milestone M2 extracts structured fields from a datasheet PDF.
-Milestone M3 checks each field's evidence and converts units. Milestone M4 is
-the review UI. Milestone M4.1 runs that UI in Docker next to Shopware.
-Milestone M4.2 is the Shopware App inside the admin. Milestone M5 is
-the eval runner: a gold set and three Claude arms. Milestone M5.1 adds
-three open-weight arms via Melious.
+A supplier datasheet PDF becomes reviewed Shopware custom fields. Every
+value keeps a quote from the PDF, and a human approves it in the Shopware
+admin.
+
+![Demo](docs/demo.gif)
+
+## How it works
+
+```mermaid
+flowchart LR
+    admin["Shopware admin: Datenblatt prüfen"] --> upload[Upload PDF]
+    upload --> text[pdfplumber text]
+    text --> claude["Claude tool call, strict schema"]
+    claude --> check[Evidence check and unit conversion]
+    check --> modal[Review modal]
+    modal --> approve[Approve]
+    approve --> api[Admin API writes custom fields]
+```
+
+The admin button opens the review for one product. pdfplumber turns the
+PDF into text, and Claude must answer with the strict tool. Evidence and
+units are checked before a human approves. Only that approval writes the
+custom fields through the Admin API.
 
 ## Results
 
@@ -32,18 +47,82 @@ Each dot is one successful call. An x is a failed call. The vertical spread keep
 
 The full report is [evals/report.md](evals/report.md). The first run is [evals/history/v1/report.md](evals/history/v1/report.md).
 
-## Requirements
+Setup, verification, the gold set, and the iteration notes are in
+[docs/development.md](docs/development.md).
+
+## Where the agent was wrong
+
+- Forced `tool_choice` was added after a review suggestion (`0927d8a`).
+  Mocked tests passed. A manual code check found that Sonnet 5.5 returns
+  HTTP 400 when that tool is forced, so it was reverted to auto
+  (`2e1b615`). The first live run was skipped because pytest does not
+  read `.env`.
+- An existing custom field set was treated as complete, so pump pressure
+  and the measurements never appeared in the admin. The manual approve
+  onto SWDEMO10001 caught it; the suite did not (`2314eb2`). Missing
+  fields are now added, and type mismatches are reported without being
+  changed.
+- The v2 prompt used "JURA, Siemens" as examples, and both are gold
+  answers. Sonnet returned Siemens with empty evidence on
+  bosch_tie20301. The report had no hallucination rate, and that field
+  is uncertain, so the value stayed invisible until the raw results were
+  read. Examples moved outside the gold set (`3bc4e57`), and the report
+  gained a hallucination rate (`59d96b9`).
+- The first hallucination rate counted stitched quotes as inventions.
+  It was split into unsupported evidence and hallucinations. Stitched
+  fragments must lie within 300 characters, and the same run was
+  rescored with no model calls (`8f0d7ad`, `1f747cf`, `058a3fc`).
+- The "Nx cheaper" factor was computed from the already-rounded cost
+  ratio (`8ea4c4f`). The displayed ratio stays rounded. The factor uses
+  the unrounded costs.
+- In run `20261202T111732Z`, two Mistral calls returned description as a
+  plain string instead of {value, evidence}. Melious does not enforce a
+  strict tool schema the way Claude does. One DeepSeek call spent all
+  8192 tokens on reasoning and returned no tool call. Both are recorded
+  as model errors.
+- Open: bosch_tie20301 prints `378x247x420 mm` with no axis order. Gold
+  assumes height × width × depth, so width 247 and height 378, and both
+  fields are uncertain. Sonnet read 378/247 in two of three runs, Mistral
+  on every run, and DeepSeek on run 1. The PDF still needs a recheck.
+
+## How this was built
+
+The work follows [SPEC.md](SPEC.md). Each milestone starts in Cursor plan
+mode, waits for review, and is then implemented in agent mode. One branch
+and one pull request carry each milestone, and the commits use
+Conventional Commits. [docs/agent-log.md](docs/agent-log.md) records what
+the agent did and where it was wrong. The eval report is the acceptance
+gate for extraction quality.
+
+## Quickstart
+
+### Requirements
 
 - Python 3.12
 - [uv](https://docs.astral.sh/uv/)
 - Docker with Apple Silicon (`linux/arm64`)
 
-## Setup
+### Setup
 
 ```bash
 cp .env.example .env
 uv sync
+docker compose up -d --build
 ```
 
-Setup, verification, the gold set, and the iteration notes are in
-[docs/development.md](docs/development.md).
+Generate `APP_SECRET`, put it in `.env`, render the manifest, then
+install and activate the Shopware app. The full order, including the
+Admin API integration, is in
+[docs/development.md](docs/development.md#shopware-app).
+
+```bash
+openssl rand -hex 32
+uv run python scripts/render_manifest.py
+docker compose exec shopware bin/console app:install --activate DatasheetAgent
+docker compose exec shopware bin/console app:activate DatasheetAgent
+```
+
+## Stack
+
+Python 3.12, uv, FastAPI, pdfplumber, Pydantic, Claude via the Anthropic
+API, and Shopware 6 in Docker.
