@@ -493,6 +493,7 @@ def _write_outputs(
         providers=providers,
         coverage=coverage,
         complete=complete,
+        calls=records,
     )
     scored_names = {document.document for document in scored}
     failures = [

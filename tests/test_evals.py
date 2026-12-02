@@ -23,7 +23,7 @@ from evals.gold import (
 from evals.pareto import ParetoPoint, pareto_front
 from evals.pricing import PricingError, call_cost, load_prices, native_cost, select_tier
 from evals.records import StoredRun
-from evals.report import _marker, render_report, write_plots, write_review
+from evals.report import _latency_points, _marker, render_report, write_plots, write_review
 from evals.runner import EvalError, EvalOutput, _winner, main, run_evaluation
 from evals.score import ArmStats, evidence_issues, judgements_for, summarize, values_match
 from extraction.anthropic import API_URL, AnthropicClient, ExtractionError
@@ -689,11 +689,85 @@ def test_plot_titles_mark_dry_run_and_preliminary(tmp_path: Path, monkeypatch) -
                 preliminary=preliminary,
             ),
             _titled(
-                "Latency vs. field accuracy per document run",
+                "Latency per document call by arm",
                 dry_run=dry_run,
                 preliminary=preliminary,
             ),
         ]
+
+
+def test_plots_name_arms_in_the_legend_and_jitter_latency(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pytest.importorskip("matplotlib")
+    import matplotlib.pyplot as plt
+
+    stats = [_stats("sonnet", 1.0, 0.02), _stats("haiku", 0.9, 0.001)]
+    calls = [
+        _stored("haiku", "widget.pdf", 1, ok=True),
+        _stored("haiku", "widget.pdf", 2, ok=True),
+        StoredRun(
+            arm="haiku",
+            model="claude-haiku-5-5",
+            document="widget.pdf",
+            run=3,
+            ok=False,
+            error_kind="model",
+            error="schema",
+            values=None,
+            evidence=None,
+            input_tokens=None,
+            output_tokens=None,
+            thinking_tokens=None,
+            latency_seconds=3.0,
+            cost_usd=None,
+        ),
+    ]
+    plotted = _latency_points(stats, calls, [])
+    haiku = [item for item in plotted if item[0] == "haiku"]
+    assert len(haiku) == 3
+    assert len({item[2] for item in haiku}) == 3
+    failed = next(item for item in haiku if item[3])
+    assert abs(failed[2] - 1) < 0.5
+
+    notes: list[dict[str, list[str]]] = []
+    original = plt.Figure.savefig
+
+    def save(self, *args, **kwargs):
+        axis = self.axes[0]
+        legend = axis.get_legend()
+        labels = [] if legend is None else [text.get_text() for text in legend.get_texts()]
+        notes.append(
+            {
+                "labels": labels,
+                "texts": [text.get_text() for text in axis.texts],
+                "gids": [coll.get_gid() for coll in axis.collections],
+            }
+        )
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(plt.Figure, "savefig", save)
+    write_plots(
+        tmp_path / "pareto.png",
+        tmp_path / "runs.png",
+        stats,
+        [],
+        "USD",
+        dry_run=False,
+        preliminary=False,
+        providers={"sonnet": "anthropic", "haiku": "anthropic"},
+        calls=calls,
+    )
+
+    assert notes[0]["texts"] == []
+    assert "sonnet" in notes[0]["labels"]
+    assert "haiku" in notes[0]["labels"]
+    assert "circle = Claude" in notes[0]["labels"]
+    assert "square = Melious" in notes[0]["labels"]
+    assert "bar = p50 to p95 cost" in notes[0]["labels"]
+    assert "line = Pareto front (complete arms)" in notes[0]["labels"]
+    assert "x" in notes[1]["gids"]
 
 
 def test_plots_have_an_opaque_white_background(tmp_path: Path) -> None:

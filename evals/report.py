@@ -3,6 +3,7 @@
 import csv
 import json
 import os
+import random
 from pathlib import Path
 
 from decimal import Decimal
@@ -91,7 +92,7 @@ def render_report(
     if pareto_image is not None:
         lines.extend(["", f"![Pareto]({pareto_image})"])
     if runs_image is not None:
-        lines.extend(["", f"![Document runs]({runs_image})"])
+        lines.extend(["", f"![Latency per document call by arm]({runs_image})"])
     if melious_arms:
         lines.extend(["", "## Billed vs computed", ""])
         lines.extend(
@@ -131,8 +132,13 @@ def write_plots(
     providers: dict[str, str] | None = None,
     coverage: dict[str, tuple[int, int]] | None = None,
     complete: set[str] | None = None,
+    calls: list[StoredRun] | None = None,
 ) -> list[ParetoPoint]:
-    """Write both PNGs. Returns the Pareto front that was drawn."""
+    """Write both PNGs. Returns the Pareto front that was drawn.
+
+    calls are the stored rows for the latency strip. When omitted, the
+    strip uses run_points and draws those as successful calls.
+    """
     import matplotlib
 
     matplotlib.use("Agg", force=True)
@@ -146,28 +152,17 @@ def write_plots(
     figure, axis = _new_figure()
     if points:
         _draw_pareto(axis, points, stats, providers)
-        ranked = {
-            point.arm: rank
-            for rank, point in enumerate(sorted(points, key=lambda item: item.accuracy))
-        }
-        for point in points:
-            rank = ranked[point.arm]
-            offset = (6, -12) if rank == 0 else (6, 6 + (rank - 1) * 11)
-            axis.annotate(
-                _arm_label(point.arm, coverage),
-                (point.cost_p50, point.accuracy),
-                textcoords="offset points",
-                xytext=offset,
-                fontsize=8,
-                color=_INK,
-            )
         if len(front) >= 2:
             ordered = sorted(front, key=lambda item: item.cost_p50)
             axis.plot(
                 [item.cost_p50 for item in ordered],
                 [item.accuracy for item in ordered],
-                color="C1",
+                color=_INK,
+                linewidth=1.2,
+                zorder=1,
             )
+        _pad_accuracy(axis, [point.accuracy for point in points])
+        _pareto_legend(axis)
     axis.set_xscale("log")
     axis.set_xlabel(f"Cost per document, p50 ({currency}, log scale)")
     axis.set_ylabel("Field accuracy vs. gold")
@@ -183,25 +178,13 @@ def write_plots(
     )
 
     figure, axis = _new_figure()
-    arm_names = [stat.arm for stat in stats]
-    for index, arm in enumerate(arm_names):
-        subset = [point for point in run_points if point.arm == arm]
-        axis.scatter(
-            [point.latency_seconds for point in subset],
-            [point.accuracy for point in subset],
-            label=_arm_label(arm, coverage),
-            color=f"C{index}",
-            marker=_marker(None if providers is None else providers.get(arm)),
-        )
-    axis.set_xlabel("Latency (s)")
-    axis.set_ylabel("Field accuracy vs. gold")
-    axis.legend()
+    _draw_latency(axis, stats, calls, run_points)
     _save_plot(
         figure,
         axis,
         runs_path,
         _plot_title(
-            "Latency vs. field accuracy per document run",
+            "Latency per document call by arm",
             dry_run=dry_run,
             preliminary=preliminary,
         ),
@@ -469,38 +452,174 @@ def _fmt_eur(value: Decimal) -> str:
     return f"{value:.6f}"
 
 
+def _arm_color(index: int) -> str:
+    return f"C{index % 10}"
+
+
 def _draw_pareto(axis, points: list[ParetoPoint], stats: list[ArmStats], providers) -> None:
-    if providers is None:
-        groups = [(points, "o", None)]
-    else:
-        groups = [
-            ([point for point in points if providers.get(point.arm) != "melious"], "o", "Claude"),
-            ([point for point in points if providers.get(point.arm) == "melious"], "s", "Melious"),
-        ]
-    drawn = 0
-    for subset, marker, label in groups:
-        if not subset:
+    by_arm = {point.arm: point for point in points}
+    for index, stat in enumerate(stats):
+        point = by_arm.get(stat.arm)
+        if point is None:
             continue
-        costs = [point.cost_p50 for point in subset]
-        accuracy = [point.accuracy for point in subset]
-        high: list[float] = []
-        for point in subset:
-            p95 = next(stat.cost_p95 for stat in stats if stat.arm == point.arm)
-            high.append(0.0 if p95 is None else max(p95 - point.cost_p50, 0.0))
-        kwargs = {
-            "xerr": [[0.0] * len(subset), high],
-            "fmt": marker,
-            "color": "C0",
-            "ecolor": "0.4",
-            "capsize": 3,
-            "linestyle": "none",
-        }
-        if label is not None:
-            kwargs["label"] = label
-        axis.errorbar(costs, accuracy, **kwargs)
-        drawn += 1
-    if drawn > 1:
-        axis.legend()
+        p95 = stat.cost_p95
+        high = 0.0 if p95 is None else max(p95 - point.cost_p50, 0.0)
+        provider = None if providers is None else providers.get(point.arm)
+        color = _arm_color(index)
+        axis.errorbar(
+            [point.cost_p50],
+            [point.accuracy],
+            xerr=[[0.0], [high]],
+            fmt=_marker(provider),
+            color=color,
+            ecolor=color,
+            capsize=3,
+            linestyle="none",
+            label=point.arm,
+            zorder=3,
+        )
+
+
+def _pareto_legend(axis) -> None:
+    from matplotlib.lines import Line2D
+
+    handles, labels = axis.get_legend_handles_labels()
+    extras = [
+        Line2D(
+            [0],
+            [0],
+            marker="o",
+            color=_INK,
+            linestyle="None",
+            label="circle = Claude",
+        ),
+        Line2D(
+            [0],
+            [0],
+            marker="s",
+            color=_INK,
+            linestyle="None",
+            label="square = Melious",
+        ),
+        Line2D(
+            [0],
+            [0],
+            color="0.35",
+            linewidth=1.2,
+            label="bar = p50 to p95 cost",
+        ),
+        Line2D(
+            [0],
+            [0],
+            color=_INK,
+            linewidth=1.2,
+            label="line = Pareto front (complete arms)",
+        ),
+    ]
+    axis.legend(
+        handles + extras,
+        labels + [item.get_label() for item in extras],
+        loc="center left",
+        bbox_to_anchor=(1.02, 0.5),
+        frameon=True,
+        fontsize=8,
+        facecolor=_PAPER,
+        edgecolor=_INK,
+    )
+
+
+def _pad_accuracy(axis, accuracies: list[float]) -> None:
+    low = min(accuracies)
+    high = max(accuracies)
+    span = max(high - low, 0.05)
+    axis.set_ylim(low - 0.25 * span, high + 0.15 * span)
+
+
+_LATENCY_JITTER = 0.18
+
+
+def _latency_points(
+    stats: list[ArmStats],
+    calls: list[StoredRun] | None,
+    run_points: list[RunPoint],
+) -> list[tuple[str, float, float, bool]]:
+    """One plotted call: arm, latency, y with a fixed jitter, and failed."""
+    index = {stat.arm: position for position, stat in enumerate(stats)}
+    raw: list[tuple[str, float, bool]] = []
+    if calls is not None:
+        for record in calls:
+            latency = record.latency_seconds
+            if latency is None or latency <= 0 or record.arm not in index:
+                continue
+            if record.ok:
+                raw.append((record.arm, latency, False))
+            elif record.error_kind in {"model", "api"}:
+                raw.append((record.arm, latency, True))
+    else:
+        for point in run_points:
+            if point.latency_seconds <= 0 or point.arm not in index:
+                continue
+            raw.append((point.arm, point.latency_seconds, False))
+    rng = random.Random(0)
+    plotted: list[tuple[str, float, float, bool]] = []
+    for arm, latency, failed in raw:
+        y = index[arm] + rng.uniform(-_LATENCY_JITTER, _LATENCY_JITTER)
+        plotted.append((arm, latency, y, failed))
+    return plotted
+
+
+def _draw_latency(axis, stats: list[ArmStats], calls, run_points: list[RunPoint]) -> None:
+    from matplotlib.lines import Line2D
+
+    plotted = _latency_points(stats, calls, run_points)
+    arms = [stat.arm for stat in stats]
+    for index, arm in enumerate(arms):
+        color = _arm_color(index)
+        for failed, marker in ((False, "o"), (True, "x")):
+            subset = [item for item in plotted if item[0] == arm and item[3] is failed]
+            if not subset:
+                continue
+            collection = axis.scatter(
+                [item[1] for item in subset],
+                [item[2] for item in subset],
+                marker=marker,
+                color=color,
+                zorder=3,
+            )
+            collection.set_gid(marker)
+    if arms:
+        axis.set_yticks(range(len(arms)))
+        axis.set_yticklabels(arms)
+        axis.set_ylim(len(arms) - 0.5, -0.5)
+    if plotted:
+        axis.set_xscale("log")
+    axis.set_xlabel("Latency (s)")
+    axis.legend(
+        handles=[
+            Line2D(
+                [0],
+                [0],
+                marker="o",
+                color=_INK,
+                linestyle="None",
+                label="dot = successful call",
+            ),
+            Line2D(
+                [0],
+                [0],
+                marker="x",
+                color=_INK,
+                linestyle="None",
+                label="x = failed call",
+            ),
+        ],
+        loc="center left",
+        bbox_to_anchor=(1.02, 0.5),
+        frameon=True,
+        fontsize=8,
+        facecolor=_PAPER,
+        edgecolor=_INK,
+    )
 
 
 def _load_classifications(path: Path) -> dict[tuple[str, str, str, str], str]:
@@ -587,7 +706,14 @@ def _save_plot(figure, axis, path: Path, title: str) -> None:
         for text in legend.get_texts():
             text.set_color(_INK)
     figure.suptitle(title, color=_INK)
-    figure.savefig(path, dpi=120, facecolor=_PAPER, transparent=False)
+    figure.savefig(
+        path,
+        dpi=120,
+        facecolor=_PAPER,
+        transparent=False,
+        bbox_inches="tight",
+        pad_inches=0.2,
+    )
     plt.close(figure)
 
 

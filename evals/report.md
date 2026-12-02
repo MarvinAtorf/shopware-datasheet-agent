@@ -117,7 +117,7 @@ None.
 
 ![Pareto](report/pareto.png)
 
-![Document runs](report/runs.png)
+![Latency per document call by arm](report/runs.png)
 
 ## Billed vs computed
 
