@@ -288,6 +288,21 @@ def test_start_page_lists_categories_and_loads_vendored_htmx(tmp_path: Path) -> 
     assert "2.0.11" in script.text
 
 
+def test_start_page_serves_inter_and_shopware_tokens(tmp_path: Path) -> None:
+    with _world(tmp_path) as (client, _app, _router, _create_route, _patch_route):
+        page = client.get("/")
+        regular = client.get("/static/fonts/inter-latin-400.woff2")
+        semibold = client.get("/static/fonts/inter-latin-600.woff2")
+
+    assert page.status_code == 200
+    assert "var(--color-interaction-primary-default)" in page.text
+    assert "/static/fonts/inter-latin-400.woff2" in page.text
+    assert regular.status_code == 200
+    assert regular.content[:4] == b"wOF2"
+    assert semibold.status_code == 200
+    assert semibold.content[:4] == b"wOF2"
+
+
 def test_product_search_queries_number_or_name(tmp_path: Path) -> None:
     with _world(tmp_path) as (client, _app, router, _create_route, _patch_route):
         blank = client.get("/products")
