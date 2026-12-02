@@ -39,7 +39,7 @@
     ul { padding-left: 1.2rem; }
     li { margin: 0.2rem 0; }
     label { display: block; margin: 0 0 0.3rem; font-weight: 600; font-size: 0.85rem; color: var(--muted); }
-    input, select {
+    input, select, textarea {
       font: inherit;
       color: inherit;
       border: 1px solid var(--border);
@@ -124,6 +124,31 @@
     td:last-child form { display: inline-block; margin: 0 0.15rem 0.3rem 0; }
     td:last-child form[action*="/edit"] { display: flex; gap: 0.25rem; align-items: center; margin: 0; white-space: nowrap; }
     td form[action*="/edit"] input { width: 3.8rem; font-size: 0.78rem; padding: 0.2rem 0.4rem; }
+    td form[action*="/edit"]:has(textarea) {
+      flex-direction: column;
+      align-items: stretch;
+      white-space: normal;
+    }
+    td form[action*="/edit"] textarea {
+      width: 100%;
+      box-sizing: border-box;
+      font-size: 0.78rem;
+      padding: 0.2rem 0.4rem;
+      resize: vertical;
+    }
+    details.long-text {
+      overflow-wrap: normal;
+      word-break: normal;
+    }
+    details.long-text summary {
+      font-size: 0.75rem;
+      color: var(--muted);
+      cursor: pointer;
+      overflow: hidden;
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 3;
+    }
 
     .unit { color: var(--muted); }
     .error { color: #9b1c1c; }

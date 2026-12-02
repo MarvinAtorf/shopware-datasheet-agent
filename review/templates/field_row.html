@@ -1,14 +1,21 @@
+{% macro preview(text) -%}
+{% if row.long and text and text|length > 60 -%}
+<details class="long-text"><summary>{{ text[:60] }}…</summary>{{ text }}</details>
+{%- else -%}
+{{ text }}
+{%- endif %}
+{%- endmacro %}
 <tr id="field-{{ row.field_name }}" data-field="{{ row.field_name }}" data-status="{{ row.status }}" data-decision="{{ row.decision }}">
   <td>{{ row.field_name }}</td>
-  <td>{{ row.proposed_display }}{% if row.unit %} <span class="unit">{{ row.unit }}</span>{% endif %}</td>
-  <td>{{ row.shopware_display }}{% if row.unit %} <span class="unit">{{ row.unit }}</span>{% endif %}</td>
+  <td>{{ preview(row.proposed_display) }}{% if row.unit %} <span class="unit">{{ row.unit }}</span>{% endif %}</td>
+  <td>{{ preview(row.shopware_display) }}{% if row.unit %} <span class="unit">{{ row.unit }}</span>{% endif %}</td>
   <td>{{ row.evidence }}</td>
   <td><span class="status status-{{ row.status }}">{{ row.status }}</span></td>
   <td>{% if row.rounding_flag %}rounded{% endif %}</td>
   <td>
     {{ row.decision_label }}
     {% if row.final_display is not none %}
-    {{ row.final_display }}{% if row.unit %} <span class="unit">{{ row.unit }}</span>{% endif %}
+    {{ preview(row.final_display) }}{% if row.unit %} <span class="unit">{{ row.unit }}</span>{% endif %}
     {% endif %}
   </td>
   <td>
@@ -25,7 +32,11 @@
       <button type="submit">Reject</button>
     </form>
     <form method="post" action="{{ edit_url }}" hx-post="{{ edit_url }}" hx-target="closest tr" hx-swap="outerHTML">
+      {% if row.long %}
+      <textarea name="value" rows="3" aria-label="{{ row.field_name }}">{{ row.edit_value }}</textarea>
+      {% else %}
       <input name="value" value="{{ row.edit_value }}" aria-label="{{ row.field_name }}">
+      {% endif %}
       {% if row.unit %}<span class="unit">{{ row.unit }}</span>{% endif %}
       <button type="submit">Save edit</button>
     </form>

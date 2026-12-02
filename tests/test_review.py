@@ -560,6 +560,46 @@ def test_approve_writes_only_accepted_fields(tmp_path: Path) -> None:
     assert patch_route.call_count == 1
 
 
+def test_long_description_previews_and_approve_keeps_the_full_text(tmp_path: Path) -> None:
+    long = (
+        "A compact fully automatic coffee machine with a ceramic grinder "
+        "and a milk system."
+    )
+    assert len(long) > 60
+    payload = _payload(description=_field("description", long, "", "medium"))
+    with _world(tmp_path, payload=payload) as (
+        client,
+        app,
+        _router,
+        _create_route,
+        patch_route,
+    ):
+        run_id, page = _start_run(client)
+        description = _row(page.text, "description")
+        weight = _row(page.text, "weight_grams")
+
+        assert "<details" in description
+        assert f"{long[:60]}…" in description
+        assert long in description
+        assert "<textarea" in description and 'name="value"' in description
+        assert "<details" not in weight
+        assert 'class="unit"' in weight
+        assert "status-supported" in weight
+
+        edited = client.post(
+            f"/runs/{run_id}/fields/description/edit",
+            data={"value": long},
+        )
+        assert edited.status_code == 200, edited.text
+        assert json.loads(_decision(app, run_id, "description")["final_value"]) == long
+        assert long in edited.text
+
+        approved = client.post(f"/runs/{run_id}/approve")
+
+    assert approved.status_code == 200
+    assert json.loads(patch_route.calls.last.request.content)["description"] == long
+
+
 def test_description_is_written_only_when_accepted(tmp_path: Path) -> None:
     with _world(tmp_path) as (client, _app, router, create_route, patch_route):
         run_id, _page = _start_run(client)
